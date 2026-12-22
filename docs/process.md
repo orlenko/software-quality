@@ -86,20 +86,23 @@ In the pull request's description. Edit it when a step is done; the check runs a
 
 ```text
 Tier: <C | B | A | Release | Docs>; triggers: <none | which>; flag: <name, if off by default>
-Reviewed: <commit> by <reviewer>   (one line per reviewer; or, for C only: pending, due <time>)
+Reviewed: <commit> by <reviewer>, <no blockers | blockers fixed>
+Reviewed: <commit> by <reviewer>, fixes only, <no blockers | blockers fixed>
 Fixed: <finding>
 Rejected: <finding>: <one-line reason>; <reviewer marked it blocker | not>
 Smoke: <items run and result, or why none>
 Escape: <not a fix | found by review | found by tests | the change that introduced the defect, its tier>
 ```
 
-`Escape:` has no default answer. A fix for a defect that someone met while using the product names the change that introduced it. It is the input for widening a path or trigger list and for checking whether this process lets more defects through. Where no CI runs the full suite, add `Full suite: <command>, <result>, on <final commit>`.
+The `Reviewed:` lines take these forms and nothing else; notes go on other lines. There is one line per review, in order, and the reviewer is a name from the repository's `.github/tiers.txt`. After "blockers fixed", the last line is a review of the fix with no blockers. Three more forms exist: `Reviewed: <reviewer> out of quota`; `Reviewed: pending, due <time>` (C only, stop rule 11); and `Reviewed: <commit> by owner, accepted`, for a blocker the owner accepted at the cap.
+
+`Escape:` has no default answer. A fix for a defect that someone met while using the product names the change that introduced it (`#123`, a commit, or `unknown`). It is the input for widening a path or trigger list and for checking whether this process lets more defects through. Where no CI runs the full suite, add `Full suite: <command>, <result>, on <final commit>`.
 
 ## Checks
 
 A rule here counts on nobody remembering it. Each repository has:
 
-- **The review-record check, required.** It fails when the tier is missing or lower than the changed files allow, when a review names no commit or is still running, when `Smoke:` or `Escape:` is missing, and when the path list names a file that no longer exists. It cannot tell a true claim from a false one, notice a trigger the author did not state, or notice that a commit after the review needed one.
+- **The review-record check, required.** It fails when the tier is missing or lower than the changed files allow, when a `Reviewed:` line is missing or not in its form, when a fixed blocker has no review of the fix, when `Smoke:` or `Escape:` is missing, and when the path list names a file that no longer exists. It cannot tell a true claim from a false one, notice a trigger the author did not state, or notice that a commit after the review needed one.
 - **Its tests, required,** wherever a hosted machine can run them. A local gate stays in place where it already exists.
 - **A release script that refuses** to publish a commit whose required checks have not passed.
 

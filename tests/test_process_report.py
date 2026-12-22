@@ -55,7 +55,7 @@ class ReportTests(unittest.TestCase):
             self.assertEqual([row["number"] for row in report.merged("o/r", NOW - dt.timedelta(days=30))], [1])
 
     def test_the_numbers_of_a_row(self):
-        rules = report.pr_record.Rules("B secret/**")
+        rules = report.pr_record.Rules("reviewer astra\nB secret/**")
         cells, _ = self.row(pull(1, path="secret/a.py", checks=[ran("test", "FAILURE", "09:00")]), pull(2, comments=[(report.REVIEWER, "clean")]), rules=rules)
         self.assertEqual(cells, ["r", "2", "1.5", "4.0", "50%", "o/r#1", "none", "0"])
 
@@ -64,9 +64,12 @@ class ReportTests(unittest.TestCase):
         broken = [ran("test", "SUCCESS", "09:00"), ran("test", "FAILURE", "09:05")]
         status = [{"__typename": "StatusContext", "context": "build", "state": "FAILURE", "createdAt": "2030-01-20T09:00:00Z"}]
         self.assertEqual([report.ran_red(pull(checks=runs)) for runs in (edited, broken, status, [])], [False, True, True, False])
+        repaired = [ran("test", "FAILURE", "09:00"), ran("test", "SUCCESS", "13:00")]  # merged at 12:00
+        edited_later = [ran("pr-record", "SUCCESS", "09:00"), ran("pr-record", "FAILURE", "13:00")]
+        self.assertEqual([report.ran_red(pull(checks=runs)) for runs in (repaired, edited_later)], [True, False])
 
     def test_a_version_only_change_is_not_a_sensitive_one(self):
-        rules = report.pr_record.Rules("B secret/**")
+        rules = report.pr_record.Rules("reviewer astra\nB secret/**")
         cells, _ = self.row(pull(1, path="secret/plist", body="Tier: Release; triggers: none\nSmoke: opened"), rules=rules)
         self.assertEqual(cells[4], "0%")
 

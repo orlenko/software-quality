@@ -100,7 +100,8 @@ def ran_red(row: dict) -> bool:
                 when, result = run["startedAt"] or "", run["conclusion"] or ""
             else:
                 key, when, result = (run["context"],), run["createdAt"], run["state"]
-            newest[key] = max(newest.get(key, ("", "")), (when, result))
+            if when and moment(when) <= moment(row["mergedAt"]):
+                newest[key] = max(newest.get(key, ("", "")), (when, result))
     return any(result in ("FAILURE", "ERROR", "TIMED_OUT") for _, result in newest.values())
 
 
@@ -112,7 +113,8 @@ def summary(repo: str, rows: list[dict], rules: "pr_record.Rules | None") -> tup
     for row in rows:
         fields = pr_record.record(row["body"] or "")
         cause, tier = fields.get("Escape", [""])[-1], fields.get("Tier", [""])[-1]
-        if cause and not re.match(r"(none|no|n/a|not a fix|found by (review|tests?))\b", cause, re.I):
+        # Records from before the check also say "none".
+        if cause and not pr_record.NOT_AN_ESCAPE.match(cause) and not re.match(r"(none|no|n/a)\b", cause, re.I):
             escapes.append(f"{repo}#{row['number']}, {row['title'][:80]}: {cause[:160]}")
         if ran_red(row):
             red.append(f"{repo}#{row['number']}")

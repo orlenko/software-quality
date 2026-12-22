@@ -21,8 +21,16 @@ SHOW = {"DOCS": "Docs", "RELEASE": "Release"}
 REQUIRED = {"A": ("Reviewed", "Smoke", "Escape"), "B": ("Reviewed", "Smoke", "Escape"), "C": ("Reviewed", "Escape")}
 ESCAPE = (
     "write `not a fix`, or `found by review` or `found by tests`, or, for a defect found by using the product, "
-    "the change that introduced it and its tier"
+    "the change that introduced it (`#123`, a commit, or `unknown`) and its tier"
 )
+# Fixed forms, so that nothing here has to guess what a sentence means. Notes go on lines of their own.
+# Eight digits that start with 20 are a date, not a commit.
+REVIEW = re.compile(
+    r"(?!20\d{6} )(?P<commit>[0-9a-f]{7,40}) by (?P<who>[a-z][a-z0-9-]*), "
+    r"(?:(?P<fixes>fixes only, )?(?P<result>no blockers|blockers fixed)|(?P<accepted>accepted))", re.I,
+)
+QUOTA = re.compile(r"(?P<who>[a-z][a-z0-9-]*) out of quota", re.I)
+PENDING = re.compile(r"pending, due \S.*", re.I)
 SWITCHES = ("ships-on-merge", "two-reviewers-for-B")
 # These instruct agents, gate merges or ship inside a product, so they are never only documentation.
 NEVER_DOCS = re.compile(
@@ -31,11 +39,9 @@ NEVER_DOCS = re.compile(
     r"|(^|/)(Sources|src|Resources|templates|plugins)/(?!(.*/)?(README|CHANGELOG)\.md$)",
     re.I,
 )
-COMMIT = re.compile(r"\b(?!20\d{6}\b)[0-9a-f]{7,40}\b")  # eight digits that start with 20 are a date
-UNFINISHED = re.compile(r"\b(in progress|to follow|will follow|pending|(is|are|now|still) running)\b|^\W*running\b", re.I)
-NEGATED = re.compile(r"\b(no|not|none|nothing|never|without)\b", re.I)
 PLACEHOLDER = re.compile(r"(tbd|todo|pending|later|to follow|in progress)\b|\W*$", re.I)
-REVIEWERS = ("astra", "hostile-eyes", "codex", "claude")  # astra before codex: it is a model Codex runs
+NOT_AN_ESCAPE = re.compile(r"(not a fix|found by reviews?|found by tests?)\b", re.I)
+CAUSE = re.compile(r"#\d+|\b[0-9a-f]{7,40}\b|\bunknown\b", re.I)
 FIELD = re.compile(r"^[\s>*_`-]*(tier|reviewed|smoke|escape)\b[*_`]*\s*:[*_`]*\s*(.*)$", re.I)
 
 
@@ -69,17 +75,19 @@ def compile_glob(glob: str) -> re.Pattern[str]:
 
 
 class Rules:
-    """Lines: `B <glob>`, `skip <glob>`, `release <glob> <regex>`, or a switch.
+    """Lines: `B <glob>`, `skip <glob>`, `release <glob> <regex>`, `reviewer <name>`, or a switch.
 
     `skip` files never raise a change to B. A `release` file is version-only when
     every changed line matches the regex. `ships-on-merge`: a review may not be
-    pending at merge. `two-reviewers-for-B`: tier B takes two `Reviewed:` lines.
+    pending at merge. `two-reviewers-for-B`: tier B takes a whole review from
+    two of the named reviewers.
     """
 
     def __init__(self, text: str, proposed: str = ""):
         """`proposed` is the change's own list: it can add `B` paths, nothing else."""
         self.entries: list[tuple[str, str, re.Pattern[str], re.Pattern[str] | None]] = []
         self.switches: set[str] = set()
+        self.reviewers: set[str] = set()
         for source, wanted in ((text, True), (proposed, False)):
             for number, raw in enumerate(source.splitlines(), 1):
                 line = raw.strip()
@@ -87,10 +95,16 @@ class Rules:
                     self._add(line, number)
         if not any(kind == "B" for kind, *_ in self.entries):
             raise Problem(f"{LIST_PATH} names no tier B path")
+        if not self.reviewers:
+            raise Problem(f"{LIST_PATH} names no reviewer")
 
     def _add(self, line: str, number: int) -> None:
         if line in SWITCHES:
             self.switches.add(line)
+            return
+        named = re.fullmatch(r"reviewer\s+([a-z][a-z0-9-]*)", line)
+        if named and named.group(1) != "owner":
+            self.reviewers.add(named.group(1))
             return
         parts = line.split(None, 2 if line.startswith("release") else 1)
         kind = parts[0]
@@ -156,35 +170,38 @@ def record(body: str) -> dict[str, list[str]]:
     return fields
 
 
-def unfinished(line: str) -> str | None:
-    """The part of a `Reviewed:` line that says a review has not ended. "No review was pending" does not."""
-    parts = re.split(r"[.;,()]\s|[.;,()]$", line)
-    return next((part.strip() for part in parts if UNFINISHED.search(part) and not NEGATED.search(part)), None)
-
-
-def reviewer(line: str) -> str | None:
-    """Who a `Reviewed:` line names. Two sessions of one reviewer are one reviewer."""
-    found = re.search(r"\bby\s+((?:(?:a|the|one|fresh|new|local|hosted|cloud|github)\s+)*[^\s.;]+[^.;]*)", line, re.I)
-    if not found or not COMMIT.search(line):
-        return None
-    text = found.group(1).lower()
-    known = next((name for name in REVIEWERS if name in text), None)
-    return known or re.sub(r"^((a|the|one|fresh|new|local|hosted|cloud|github)\s+)*", "", text).split()[0].strip(",()`*_")
-
-
 def reviewed(rules: Rules, tier: str, lines: list[str]) -> str | None:
     """What is wrong with the `Reviewed:` lines, if anything."""
-    if tier == "C" and "ships-on-merge" not in rules.switches and re.match(r"pending, due\s+\S", lines[-1], re.I):
+    form = f"`Reviewed: <commit> by <{' | '.join(sorted(rules.reviewers))}>, <no blockers | blockers fixed>`"
+    lines = [re.sub(r"[`*]", "", line).strip().rstrip(".") for line in lines]
+    if tier == "C" and "ships-on-merge" not in rules.switches and all(map(PENDING.fullmatch, lines)):
         return None
-    waiting = next(filter(None, map(unfinished, lines)), None)
-    if waiting:
-        return f"a `Reviewed:` line says a review has not ended: {waiting[:80]!r}"
-    done = {reviewer(line) for line in lines} - {None}
+    done, away = [], set()
+    for line in lines:
+        if PENDING.fullmatch(line) and len(lines) > 1:
+            continue  # the review it waited for is on another line
+        found, quota = REVIEW.fullmatch(line), QUOTA.fullmatch(line)
+        who = (found or quota).group("who").lower() if found or quota else ""
+        if quota and who in rules.reviewers:
+            away.add(who)
+        elif found and who in (rules.reviewers if found["result"] else {"owner"}):
+            done.append(found)
+        else:
+            return f"this `Reviewed:` line is not in the form {form} (notes go on their own lines): {line[:100]!r}"
     if not done:
-        return "`Reviewed:` must name a commit and who reviewed it, once the review is done: `Reviewed: <commit> by <reviewer>`"
-    if tier == "B" and "two-reviewers-for-B" in rules.switches and len(done) < 2:
-        if not re.search(r"\bout of quota\b", " ".join(lines), re.I):
-            return "tier B takes two reviewers here: one `Reviewed:` line each, or say which one is out of quota"
+        return f"no finished review: {form}"
+    if any((found["result"] or "").lower() == "blockers fixed" for found in done):
+        last = done[-1]
+        if not last["accepted"] and not (last["fixes"] and last["result"].lower() == "no blockers"):
+            return (
+                "a fix to a blocker needs a review of the fix, on the last line: "
+                "`Reviewed: <commit> by <reviewer>, fixes only, no blockers`"
+            )
+    whole = {found["who"].lower() for found in done if found["result"] and not found["fixes"]}
+    if not whole:
+        return f"no review of the whole change: {form}"
+    if tier == "B" and "two-reviewers-for-B" in rules.switches and len(whole | away) < 2:
+        return f"tier B takes two reviewers here, one line each: {form}, or `Reviewed: <reviewer> out of quota`"
     return None
 
 
@@ -221,8 +238,10 @@ def check(rules: Rules, files: list[dict], body: str) -> tuple[str, list[str]]:
     for name in set(REQUIRED.get(tier, ())) & {"Smoke", "Escape"} & set(fields):
         if PLACEHOLDER.match(fields[name][-1]):
             problems.append(f"`{name}:` is not filled in: {fields[name][-1][:80]!r}")
-    if tier in REQUIRED and re.fullmatch(r"(none|no|n/a)\.?", fields.get("Escape", [""])[-1], re.I):
-        problems.append(f"`Escape:` needs more than that: {ESCAPE}")
+    escape = fields.get("Escape", [""])[-1]
+    if tier in REQUIRED and escape and not PLACEHOLDER.match(escape):
+        if not NOT_AN_ESCAPE.match(escape) and not CAUSE.search(escape):
+            problems.append(f"`Escape:` has no such answer as {escape[:80]!r}: {ESCAPE}")
     return tier, problems
 
 

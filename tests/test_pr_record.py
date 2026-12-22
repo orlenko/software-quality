@@ -12,6 +12,8 @@ pr_record = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(pr_record)
 
 LIST = r"""
+reviewer astra
+reviewer codex
 # comment
 skip **/*_test.go
 skip **/README.md
@@ -22,7 +24,7 @@ B Resources/Info.plist
 release internal/version.go ^const Version = "[0-9.]+"$
 release Resources/Info.plist ^\s*<string>[0-9.]+</string>$
 """
-FULL = "Reviewed: abc1234 by astra\nEscape: not a fix\n"
+FULL = "Reviewed: abc1234 by astra, no blockers\nEscape: not a fix\n"
 
 
 def changed(name, patch="@@ -1 +1 @@\n-a\n+b", status="modified", previous=None):
@@ -79,7 +81,7 @@ class TierTests(unittest.TestCase):
         self.assertEqual(self.rules.unmatched(paths), ["Resources/*.entitlements", "internal/overlay/**"])
 
     def test_a_list_that_cannot_be_read_is_refused(self):
-        for text in ("", "B", "B a\nwhat x", "blocked x/**", "B x\nrelease x.go", "B x\nrelease x.go (", "skip a", "B x\nflag y"):
+        for text in ("B x", "reviewer astra", "B x\nreviewer owner", "B x\nreviewer two words", "", "B", "B a\nwhat x", "blocked x/**", "B x\nrelease x.go", "B x\nrelease x.go (", "skip a", "B x\nflag y"):
             with self.subTest(text=text), self.assertRaises(pr_record.Problem):
                 pr_record.Rules(text)
 
@@ -97,7 +99,7 @@ class RecordTests(unittest.TestCase):
         for tier in ("Tier: C; triggers: none", "**Tier:** C; triggers: none.", "**Tier**: C, trigger: no", "- tier: c triggers: n/a", "> `Tier:` C; triggers: none"):
             with self.subTest(tier=tier):
                 self.assertEqual(self.problems(self.plain, f"Words.\n\n{tier}\n{FULL}"), [])
-        one_line = "Tier: C; triggers: none | Reviewed: abc1234 by astra | Escape: found by review"
+        one_line = "Tier: C; triggers: none | Reviewed: abc1234 by astra, no blockers | Escape: found by review"
         self.assertEqual(self.problems(self.plain, one_line), [])
 
     def test_what_does_not_count_as_a_tier(self):
@@ -119,29 +121,57 @@ class RecordTests(unittest.TestCase):
         self.assertIn("triggers", self.problems(self.plain, "Tier: B; triggers: <none | which>\nSmoke: ran\n" + FULL)[0])
         self.assertIn("is tier B", self.problems(self.plain, "Tier: C; triggers: (2) opt-out keys\n" + FULL)[0])
 
-    def test_a_review_names_a_commit_and_a_reviewer_and_is_done(self):
+    def test_the_review_line_has_one_form(self):
         for line, good in [
             ("abc1234 by astra, no blockers", True),
-            ("the recording changes at d7407b1e by local Astra", True),
-            ("abc1234 by hostile-eyes; fix re-review in progress", False),
-            ("by astra", False),
-            ("abc1234", False),
-            ("running locally, results will follow", False),
-            ("abc1234 by astra, clean. No hosted review appeared or was pending.", True),
-            ("20301222 by astra", False),
+            ("`abc1234` by **astra**, no blockers.", True),
+            ("ABC1234 by Astra, No blockers", True),
+            ("abc1234 by astra", False),
+            ("abc1234 by astra, no blockers \u2014 fix re-review in progress", False),
+            ("abc1234 by astra, no blockers but the hosted review is still running", False),
+            ("abc1234 by astra, clean. No hosted review was pending", False),
+            ("abc1234 by local astra, no blockers", False),
+            ("abc1234 by somebody, no blockers", False),
+            ("abc1234 by <reviewer>, no blockers", False),
+            ("abc1234 by owner, no blockers", False),
+            ("abc1234 by astra, accepted", False),
+            ("20301222 by astra, no blockers", False),
+            ("by astra, no blockers", False),
             ("pending", False),
+            ("astra out of quota", False),
             ("pending, due 18:00", True),
         ]:
             body = f"Tier: C; triggers: none\nReviewed: {line}\nEscape: not a fix\n"
             with self.subTest(line=line):
                 self.assertEqual(self.problems(self.plain, body) == [], good)
-        ships = pr_record.Rules(LIST + "ships-on-merge\n")
-        body = "Tier: C; triggers: none\nReviewed: pending, due 18:00\nEscape: not a fix\n"
-        self.assertEqual(len(pr_record.check(ships, self.plain, body)[1]), 1)
+        self.assertIn("<astra | codex>", self.problems(self.plain, "Tier: C; triggers: none\nReviewed: x\nEscape: not a fix")[0])
 
-    def test_one_unfinished_review_is_enough_to_fail(self):
-        body = "Tier: B; triggers: none\nSmoke: ran\nReviewed: def5678 by astra, fix re-review in progress\n" + FULL
-        self.assertIn("fix re-review in progress", self.problems(self.sensitive, body)[0])
+    def reviews(self, *lines, tier="C", rules=None):
+        files = self.plain if tier == "C" else self.sensitive
+        body = f"Tier: {tier}; triggers: none\nSmoke: ran\nEscape: not a fix\n" + "".join(f"Reviewed: {line}\n" for line in lines)
+        return pr_record.check(rules or self.rules, files, body)[1]
+
+    def test_a_review_may_be_pending_only_in_tier_c_where_a_merge_does_not_ship(self):
+        ships = pr_record.Rules(LIST + "ships-on-merge\n")
+        self.assertEqual(self.reviews("pending, due 18:00"), [])
+        self.assertEqual(len(self.reviews("pending, due 18:00", rules=ships)), 1)
+        self.assertEqual(len(self.reviews("pending, due 18:00", tier="B")), 1)
+        for rules in (self.rules, ships):  # stop rule 11: the review is added to the record later
+            self.assertEqual(self.reviews("pending, due 18:00", "abc1234 by astra, no blockers", rules=rules), [])
+
+    def test_a_fixed_blocker_needs_a_review_of_the_fix(self):
+        first, fix = "abc1234 by astra, blockers fixed", "def5678 by codex, fixes only, no blockers"
+        for lines, good in [
+            ((first,), False),
+            ((first, "abc1234 by codex, no blockers"), False),
+            ((first, "def5678 by codex, fixes only, blockers fixed"), False),
+            ((first, fix), True),
+            ((first, "def5678 by codex, fixes only, blockers fixed", "0123456 by owner, accepted"), True),
+            ((fix,), False),
+            (("0123456 by owner, accepted",), False),
+        ]:
+            with self.subTest(lines=lines):
+                self.assertEqual(self.reviews(*lines) == [], good)
 
     def test_release_is_only_for_version_lines(self):
         for body in ("Tier: Release; triggers: none", "Tier: Release; triggers: none\n" + FULL):
@@ -159,27 +189,33 @@ class RecordTests(unittest.TestCase):
                 self.assertEqual(pr_record.floor(self.rules, [changed(name)])[0], expected)
 
     def test_placeholders_are_not_answers(self):
-        body = "Tier: B; triggers: none\nReviewed: abc1234 by astra\nSmoke: pending\nEscape: TBD\n"
+        body = "Tier: B; triggers: none\nReviewed: abc1234 by astra, no blockers\nSmoke: pending\nEscape: TBD\n"
         self.assertEqual(len(self.problems(self.sensitive, body)), 2)
 
     def test_two_reviewers_where_the_repository_asks_for_them(self):
         rules = pr_record.Rules(LIST + "two-reviewers-for-B\n")
-        body = "Tier: B; triggers: none\nSmoke: ran\n" + FULL
-        self.assertEqual(len(pr_record.check(rules, self.sensitive, body)[1]), 1)
-        for more in ("Reviewed: def5678 by a fresh local Astra session, fix re-review\n", "Reviewed: abc1234 by the local gpt-6-astra Codex\n"):
-            self.assertEqual(len(pr_record.check(rules, self.sensitive, body + more)[1]), 1)
-        for more in ("Reviewed: abc1234 by Codex, clean\n", "Reviewed: Codex is out of quota\n"):
-            self.assertEqual(pr_record.check(rules, self.sensitive, body + more)[1], [])
-        self.assertEqual(pr_record.check(rules, self.plain, "Tier: C; triggers: none\n" + FULL)[1], [])
+        astra = "abc1234 by astra, no blockers"
+        for more, good in [
+            ((), False),
+            (("def5678 by astra, no blockers",), False),
+            (("def5678 by codex, fixes only, no blockers",), False),
+            (("abc1234 by codex, no blockers",), True),
+            (("codex out of quota",), True),
+            (("somebody out of quota",), False),
+            (("pending, due 18:00",), False),
+        ]:
+            with self.subTest(more=more):
+                self.assertEqual(self.reviews(astra, *more, tier="B", rules=rules) == [], good)
+        self.assertEqual(self.reviews(astra, rules=rules), [])
 
     def test_escape_takes_a_real_answer(self):
-        for answer, good in (("none", False), ("no", False), ("not a fix", True), ("found by review", True), ("#171, tier C", True)):
-            body = f"Tier: C; triggers: none\nReviewed: abc1234 by astra\nEscape: {answer}\n"
+        for answer, good in (("none", False), ("no", False), ("not a fix", True), ("found by review", True), ("found by tests.", True), ("#171, tier C", True), ("found by use, from 0a1b2c3, tier B", True), ("unknown, tier unknown", True), ("found by the owner", False), ("not applicable", False)):
+            body = f"Tier: C; triggers: none\nReviewed: abc1234 by astra, no blockers\nEscape: {answer}\n"
             with self.subTest(answer=answer):
                 self.assertEqual(self.problems(self.plain, body) == [], good)
 
     def test_required_lines_by_tier(self):
-        lines = {"Reviewed": "abc1234 by astra", "Smoke": "ran", "Escape": "not a fix"}
+        lines = {"Reviewed": "abc1234 by astra, no blockers", "Smoke": "ran", "Escape": "not a fix"}
         version = [changed("internal/version.go", '-const Version = "1"\n+const Version = "2"')]
         for tier, files, needed in [
             ("B", self.sensitive, {"Reviewed", "Smoke", "Escape"}),
@@ -214,7 +250,7 @@ class LoadTests(unittest.TestCase):
             self.assertEqual(pr_record.load("o/r", 1)[0].tier(changed("internal/redact/a")), "B")
         with self.answers(default=None, head=LIST):  # the change that introduces the list
             self.assertEqual(pr_record.load("o/r", 1)[0].tier(changed("internal/redact/a")), "B")
-        with self.answers(head="B f*.go\n", tree=["f1.go"]):  # dropping a path does not help; adding one counts
+        with self.answers(head="reviewer astra\nB f*.go\n", tree=["f1.go"]):  # dropping a path does not help; adding one counts
             rules = pr_record.load("o/r", 1)[0]
             self.assertEqual([rules.tier(changed(name)) for name in ("internal/redact/a", "f1.go")], ["B", "B"])
         with self.answers(default=None), self.assertRaises(pr_record.Problem):
