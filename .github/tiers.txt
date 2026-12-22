@@ -1,0 +1,5 @@
+# Sensitive paths of this repository, read by the review-record check (actions/pr-record).
+# B <glob>: a change here is tier B. skip <glob>: never raises to B. release <glob> <regex>.
+# Other repositories run this action in their own checks.
+B actions/**
+ships-on-merge

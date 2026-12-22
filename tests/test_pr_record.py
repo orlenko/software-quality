@@ -1,0 +1,216 @@
+"""The review-record check: invented lists, files and descriptions; no network."""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest import mock
+
+_PATH = Path(__file__).resolve().parents[1] / "actions" / "pr-record" / "pr_record.py"
+_SPEC = importlib.util.spec_from_file_location("pr_record", _PATH)
+pr_record = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(pr_record)
+
+LIST = r"""
+# comment
+skip **/*_test.go
+skip **/README.md
+B internal/{redact,overlay}/**
+B cmd/app/{run,launch*}.go
+B Resources/*.entitlements
+B Resources/Info.plist
+release internal/version.go ^const Version = "[0-9.]+"$
+release Resources/Info.plist ^\s*<string>[0-9.]+</string>$
+"""
+FULL = "Reviewed: abc1234 by astra\nEscape: not a fix\n"
+
+
+def changed(name, patch="@@ -1 +1 @@\n-a\n+b", status="modified", previous=None):
+    row = {"filename": name, "patch": patch, "status": status}
+    if previous:
+        row["previous_filename"] = previous
+    return row
+
+
+class TierTests(unittest.TestCase):
+    def setUp(self):
+        self.rules = pr_record.Rules(LIST)
+
+    def tier(self, *files):
+        return pr_record.floor(self.rules, list(files))[0]
+
+    def test_tier_of_each_kind_of_file(self):
+        version = '@@ -3 +3 @@\n-const Version = "1.2.3"\n+const Version = "1.2.4"'
+        plist = "@@ -9 +9 @@ context\n \t<key>v</key>\n-\t<string>1.2.3</string>\n+\t<string>1.2.4</string>"
+        for expected, *files in [
+            ("B", changed("internal/redact/deep/rules.go")),
+            ("B", changed("cmd/app/launcher.go")),
+            ("C", changed("cmd/app/sub/run.go")),
+            ("C", changed("internal/redact/rules_test.go")),
+            ("C", changed("internal/other.go")),
+            ("DOCS", changed("docs/guide.md")),
+            ("DOCS", changed("internal/redact/README.md")),
+            ("C", changed("AGENTS.md")),
+            ("C", changed("plugins/x/skills/x/SKILL.md")),
+            ("C", changed(".github/workflows/ci.yml")),
+            ("C", changed("docs/guide.md"), changed("internal/other.go")),
+            ("B", changed("docs/guide.md"), changed("internal/redact/rules.go")),
+            ("RELEASE", changed("internal/version.go", version)),
+            ("RELEASE", changed("internal/version.go", version), changed("docs/notes.md")),
+            ("C", changed("internal/version.go", version), changed("internal/other.go")),
+            ("B", changed("internal/version.go", version), changed("internal/redact/rules.go")),
+            ("C", changed("internal/version.go", version + "\n+func init() {}")),
+            ("C", changed("internal/version.go", None)),
+            ("RELEASE", changed("Resources/Info.plist", plist)),
+            ("B", changed("Resources/Info.plist", plist + "\n+\t<true/>")),
+            ("B", changed("new/place.go", previous="internal/redact/rules.go", status="renamed")),
+        ]:
+            with self.subTest(files=[f["filename"] for f in files]):
+                self.assertEqual(self.tier(*files), expected)
+
+    def test_a_change_can_add_a_path_but_not_loosen_the_list(self):
+        rules = pr_record.Rules(LIST, "B new/**\nskip internal/redact/**\nrelease internal/other.go .\nships-on-merge")
+        self.assertEqual(rules.switches, set())
+        for name, expected in (("new/a.go", "B"), ("internal/redact/rules.go", "B"), ("internal/other.go", "C")):
+            self.assertEqual(rules.tier(changed(name)), expected)
+
+    def test_patterns_that_match_nothing_are_named(self):
+        paths = ["internal/redact/a.go", "cmd/app/run.go", "cmd/app/launch.go", "Resources/Info.plist", "internal/version.go"]
+        self.assertEqual(self.rules.unmatched(paths), ["Resources/*.entitlements", "internal/overlay/**"])
+
+    def test_a_list_that_cannot_be_read_is_refused(self):
+        for text in ("", "B", "B a\nwhat x", "blocked x/**", "B x\nrelease x.go", "B x\nrelease x.go (", "skip a", "B x\nflag y"):
+            with self.subTest(text=text), self.assertRaises(pr_record.Problem):
+                pr_record.Rules(text)
+
+
+class RecordTests(unittest.TestCase):
+    def setUp(self):
+        self.rules = pr_record.Rules(LIST)
+        self.sensitive = [changed("internal/redact/rules.go")]
+        self.plain = [changed("internal/other.go")]
+
+    def problems(self, files, body):
+        return pr_record.check(self.rules, files, body)[1]
+
+    def test_forms_people_write(self):
+        for tier in ("Tier: C; triggers: none", "**Tier:** C; triggers: none.", "**Tier**: C, trigger: no", "- tier: c triggers: n/a", "> `Tier:` C; triggers: none"):
+            with self.subTest(tier=tier):
+                self.assertEqual(self.problems(self.plain, f"Words.\n\n{tier}\n{FULL}"), [])
+        one_line = "Tier: C; triggers: none | Reviewed: abc1234 by astra | Escape: found by review"
+        self.assertEqual(self.problems(self.plain, one_line), [])
+
+    def test_what_does_not_count_as_a_tier(self):
+        for body in ("", None, "This is a tier C change.", "<!--\nTier: C; triggers: none\n-->\n" + FULL, "Tier: <C | B>\n" + FULL, "Tier: D\n" + FULL):
+            with self.subTest(body=body):
+                found = self.problems(self.plain, body)
+                self.assertEqual(len(found), 1)
+                self.assertIn("no `Tier:` line", found[0])
+
+    def test_a_lower_tier_than_the_files_require_fails_and_names_them(self):
+        found = self.problems(self.sensitive, "Tier: C; triggers: none\n" + FULL)
+        self.assertEqual(len(found), 2)
+        self.assertIn("internal/redact/rules.go", found[0])
+        self.assertIn("`Smoke:`", found[1])
+        self.assertEqual(self.problems(self.plain, "Tier: B; triggers: 1\nSmoke: none yet\n" + FULL), [])
+
+    def test_triggers_are_stated_and_raise_the_tier(self):
+        self.assertIn("triggers", self.problems(self.plain, "Tier: C\n" + FULL)[0])
+        self.assertIn("is tier B", self.problems(self.plain, "Tier: C; triggers: (2) opt-out keys\n" + FULL)[0])
+
+    def test_a_review_names_a_commit_and_a_reviewer_and_is_done(self):
+        for line, good in [
+            ("abc1234 by astra, no blockers", True),
+            ("the recording changes at d7407b1e by local Astra", True),
+            ("abc1234 by hostile-eyes; fix re-review in progress", False),
+            ("by astra", False),
+            ("abc1234", False),
+            ("running locally, results will follow", False),
+            ("pending", False),
+            ("pending, due 18:00", True),
+        ]:
+            body = f"Tier: C; triggers: none\nReviewed: {line}\nEscape: not a fix\n"
+            with self.subTest(line=line):
+                self.assertEqual(self.problems(self.plain, body) == [], good)
+        ships = pr_record.Rules(LIST + "ships-on-merge\n")
+        body = "Tier: C; triggers: none\nReviewed: pending, due 18:00\nEscape: not a fix\n"
+        self.assertEqual(len(pr_record.check(ships, self.plain, body)[1]), 1)
+
+    def test_two_reviewers_where_the_repository_asks_for_them(self):
+        rules = pr_record.Rules(LIST + "two-reviewers-for-B\n")
+        body = "Tier: B; triggers: none\nSmoke: ran\n" + FULL
+        self.assertEqual(len(pr_record.check(rules, self.sensitive, body)[1]), 1)
+        for more in ("Reviewed: abc1234 by Codex, clean\n", "Reviewed: Codex is out of quota\n"):
+            self.assertEqual(pr_record.check(rules, self.sensitive, body + more)[1], [])
+        self.assertEqual(pr_record.check(rules, self.plain, "Tier: C; triggers: none\n" + FULL)[1], [])
+
+    def test_escape_takes_a_real_answer(self):
+        for answer, good in (("none", False), ("no", False), ("not a fix", True), ("found by review", True), ("#171, tier C", True)):
+            body = f"Tier: C; triggers: none\nReviewed: abc1234 by astra\nEscape: {answer}\n"
+            with self.subTest(answer=answer):
+                self.assertEqual(self.problems(self.plain, body) == [], good)
+
+    def test_required_lines_by_tier(self):
+        lines = {"Reviewed": "abc1234 by astra", "Smoke": "ran", "Escape": "not a fix"}
+        version = [changed("internal/version.go", '-const Version = "1"\n+const Version = "2"')]
+        for tier, files, needed in [
+            ("B", self.sensitive, {"Reviewed", "Smoke", "Escape"}),
+            ("C", self.plain, {"Reviewed", "Escape"}),
+            ("Release", version, set()),
+        ]:
+            for left_out in lines:
+                body = f"Tier: {tier}; triggers: none\n" + "".join(f"{k}: {v}\n" for k, v in lines.items() if k != left_out)
+                with self.subTest(tier=tier, left_out=left_out):
+                    self.assertEqual(len(self.problems(files, body)), int(left_out in needed))
+        self.assertEqual(self.problems([changed("docs/a.md")], ""), [])
+
+
+class LoadTests(unittest.TestCase):
+    def answers(self, count=1, listed=1, default=LIST, head=None, tree=("internal/redact/a", "internal/overlay/a", "cmd/app/run.go", "cmd/app/launch.go", "Resources/a.entitlements", "Resources/Info.plist", "internal/version.go")):
+        def api(path, raw=False):
+            if raw:
+                text = default if path.endswith("ref=main") else head
+                if text is None:
+                    raise pr_record.Problem("GitHub did not answer: HTTP 404")
+                return text
+            if "/git/trees/" in path:
+                return {"truncated": False, "tree": [{"path": item} for item in tree]}
+            if "/files" in path:
+                page = int(path.rsplit("=", 1)[1])
+                return [changed(f"f{n}.go") for n in range((page - 1) * 100, min(page * 100, listed))]
+            return {"changed_files": count, "head": {"sha": "headsha"}, "base": {"repo": {"default_branch": "main"}}, "body": None}
+        return mock.patch.object(pr_record, "api", api)
+
+    def test_which_list_applies(self):
+        with self.answers():  # an old branch without the list is judged by the default branch's
+            self.assertEqual(pr_record.load("o/r", 1)[0].tier(changed("internal/redact/a")), "B")
+        with self.answers(default=None, head=LIST):  # the change that introduces the list
+            self.assertEqual(pr_record.load("o/r", 1)[0].tier(changed("internal/redact/a")), "B")
+        with self.answers(head="B f*.go\n", tree=["f1.go"]):  # dropping a path does not help; adding one counts
+            rules = pr_record.load("o/r", 1)[0]
+            self.assertEqual([rules.tier(changed(name)) for name in ("internal/redact/a", "f1.go")], ["B", "B"])
+        with self.answers(default=None), self.assertRaises(pr_record.Problem):
+            pr_record.load("o/r", 1)
+
+    def test_a_list_entry_left_behind_by_a_rename_fails(self):
+        with self.answers(head=LIST, tree=["internal/redact/a"]), self.assertRaisesRegex(pr_record.Problem, "cmd/app/run.go"):
+            pr_record.load("o/r", 1)
+
+    def test_every_page_of_files_is_read(self):
+        with self.answers(250, 250):
+            self.assertEqual(len(pr_record.load("o/r", 1)[1]), 250)
+
+    def test_a_partial_answer_is_a_failure_and_not_a_pass(self):
+        for count, listed in ((250, 249), (3001, 3000)):
+            with self.subTest(count=count), self.answers(count, listed), self.assertRaises(pr_record.Problem):
+                pr_record.load("o/r", 1)
+
+    def test_an_unreachable_github_fails_the_check(self):
+        broken = mock.Mock(returncode=1, stderr="HTTP 502")
+        with mock.patch.object(pr_record.subprocess, "run", return_value=broken), \
+                mock.patch.object(pr_record.sys, "argv", ["x", "--repo", "o/r", "--pr", "1"]), mock.patch("builtins.print"):
+            self.assertEqual(pr_record.main(), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

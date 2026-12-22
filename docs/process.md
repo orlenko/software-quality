@@ -2,7 +2,9 @@
 
 Owner-approved 2026-11-13 for the personal repositories whose `AGENTS.md` points here. It replaces the manual review workflow v0.2. The [development standard](development-standard.md) stays frozen as runner policy 0.1. In a repository that points here, this text governs wherever the two differ on design critique, review, re-review, retesting, records and adoption paperwork. The standard's rules on data, authority, failure behavior and safe tests are unchanged. See the [decision](decisions/0011-lighter-review-process.md).
 
-Each repository's `AGENTS.md` supplies its sensitive-path list, triggers, round-1 question, named reviewers, test commands and smoke checklist. This text supplies the rest. Where a repository's block is stricter, the block wins.
+The [review-record check](decisions/0012-mechanical-process-checks.md) reads each pull request against this text; see [Checks](#checks).
+
+Each repository's `.github/tiers.txt` holds its sensitive-path list, and its `AGENTS.md` supplies its triggers, round-1 question, named reviewers, test commands and smoke checklist. This text supplies the rest. Where a repository's block is stricter, the block wins.
 
 ## Always, in every tier
 
@@ -30,7 +32,8 @@ A **blocker** is a finding in one of these classes that is reachable in ordinary
 
 - A change that fits several tiers takes the strictest: A, then B, then Release, then C, then Docs.
 - Files that instruct agents (`AGENTS.md`, `CLAUDE.md`, skills, agent definitions, prompts), hooks and CI configuration are code or configuration, never Docs. They are C at least.
-- The tier comes from the changed files. Use the repository's tier script when it has one; otherwise match the changed files against the path list in its `AGENTS.md`. The author states in the record any trigger the change matches. The round-1 reviewer is given the trigger list and may raise the tier, never lower it. There is no "when in doubt, it applies" rule.
+- A change that only changes version numbers is Release even when the file is on the path list. Any other line in the same file makes it B again.
+- The tier comes from the changed files, matched against the repository's path list. The review-record check does this and names the files that set the tier. The author states in the record any trigger the change matches. The round-1 reviewer is given the trigger list and may raise the tier, never lower it. There is no "when in doubt, it applies" rule.
 - **Off by default.** A change that touches no sensitive path, in code that cannot run while its flag is off, is C. The author names the flag in the record, and the round-1 reviewer answers one question: "can any of this run with the flag off?" A yes raises the tier. A feature that a person can turn on in a shipped build counts as running code, not as off by default. The change that turns the flag on by default is B.
 - Each defect found by use is proposed to the owner as a new path or trigger. A list that puts more than about half of a repository's changes in B has grown too wide, and a trim is proposed to the owner.
 
@@ -46,7 +49,7 @@ A **blocker** is a finding in one of these classes that is reachable in ordinary
 | Full test suite | Once, on the final head. | Once, on the final head. | Once, on the final head. | Once. | None. |
 | Smoke check | None. | The automated items of the repository's checklist, once, on the final build. | Staging check of the changed flow, once. | The full checklist on the built artifact or install, including owner-run items. No model review. | None. |
 | Who decides a rejected finding | The author, one line each. A rejected finding that the reviewer marked as a blocker is recorded as such. | The author; the owner if the author rejects a blocker. | The owner. | n/a | The author. |
-| Record | The short form below. | Same. | Same, plus the staging result. | The smoke result. | None. |
+| Record | The short form below. | Same. | Same, plus the staging result. | The tier line before merge; the smoke result as a comment once the artifact is built. | None. |
 
 Design critique is once per feature, by one reviewer, and its findings are answered once. A later change in the same feature gets a new critique only when it adds a module, dependency, stored format or external effect that the design did not cover.
 
@@ -57,7 +60,7 @@ Design critique is once per feature, by one reviewer, and its findings are answe
 3. **Caps: 1 fix round in C, 2 in B, 3 in A.** At the cap with a blocker still open, stop. The open blocker goes to the owner as one question: fix it, turn the behavior off, or accept it in a dated line. A cap never clears a blocker. While the question waits, park that change and continue other work. If the owner is away, the behavior is turned off or the change stays unmerged.
 4. **Class rule.** When a finding names a class of inputs or states, the fixer lists the whole class in one table-driven test before asking for the re-review, and the re-review checks the list.
 5. **Missed-class rule.** If a capped round still finds a blocker that was in the original code, do not add rounds. Propose the class to the owner as an addition to the repository's round-1 question, and add it to a test.
-6. **The review stands after a conflict-free rebase or merge from the main branch.** No new review. The full suite still runs once on the final head, which is the head after the merge. Where a repository caches passed trees by content, a tree that already passed is not retested.
+6. **The review stands after a conflict-free rebase or merge from the main branch.** No new review. The full suite still runs once on the final head, which is the head after the merge. Where a repository caches passed trees by content, a tree that already passed is not retested. Where CI runs the full suite, it is a required check and the record does not repeat it.
 7. **Full suite once.** Intermediate heads run the focused tests. The full suite runs on the final head only.
 8. **Scope freezes when review starts.** A new feature found during review goes to a new change. No merge while a requested review is still running.
 9. **Documents do not loop.** A design or process document gets one critique and one revision. Documents are not sent through code review.
@@ -79,16 +82,25 @@ In a fix re-review the input is the fix diff, and "no blockers" is a complete an
 
 ## Record
 
-One PR comment or commit trailer. Omit lines that do not apply.
+In the pull request's description. Edit it when a step is done; the check runs again on every edit. Omit lines that do not apply.
 
 ```text
 Tier: <C | B | A | Release | Docs>; triggers: <none | which>; flag: <name, if off by default>
-Reviewed: <commit> by <reviewer>   |   Reviewed: pending, due <time>
+Reviewed: <commit> by <reviewer>   (one line per reviewer; or, for C only: pending, due <time>)
 Fixed: <finding>
 Rejected: <finding>: <one-line reason>; <reviewer marked it blocker | not>
-Full suite: <command>, <result>, on <final commit>
-Smoke: <items run and result>
-Escape: <change that introduced the defect>, <its tier>
+Smoke: <items run and result, or why none>
+Escape: <not a fix | found by review | found by tests | the change that introduced the defect, its tier>
 ```
 
-The `Escape:` line goes on every fix for a defect that was found by use and not by review or tests. It is the input for widening a path or trigger list and for checking whether this process lets more defects through.
+`Escape:` has no default answer. A fix for a defect that someone met while using the product names the change that introduced it. It is the input for widening a path or trigger list and for checking whether this process lets more defects through. Where no CI runs the full suite, add `Full suite: <command>, <result>, on <final commit>`.
+
+## Checks
+
+A rule here counts on nobody remembering it. Each repository has:
+
+- **The review-record check, required.** It fails when the tier is missing or lower than the changed files allow, when a review names no commit or is still running, when `Smoke:` or `Escape:` is missing, and when the path list names a file that no longer exists. It cannot tell a true claim from a false one, notice a trigger the author did not state, or notice that a commit after the review needed one.
+- **Its tests, required,** wherever a hosted machine can run them. A local gate stays in place where it already exists.
+- **A release script that refuses** to publish a commit whose required checks have not passed.
+
+A scheduled run here writes a monthly report on the public repositories to an issue: review rounds, time to merge, share of changes on sensitive paths, changes merged with a failed check, releases with no smoke result, and escapes.

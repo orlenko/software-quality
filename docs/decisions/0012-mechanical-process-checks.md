@@ -6,41 +6,56 @@ Proposed 2026-12-22 against source baseline `19e215d`. It adds a check that read
 
 [Process v0.3](../process.md) works where someone remembers it. The check planned for 2026-11-27 did not run, because nothing started it. It ran on 2026-12-22 instead, on every pull request merged in the public repositories in the 30 days before v0.3 and since:
 
-| Repository | Merged since v0.3 | Mean Codex rounds per change, before → after | No tier recorded | Tier B with no smoke line |
-| --- | --- | --- | --- | --- |
-| aiq | 87 | 4.0 → 1.8 | 18 | 28 of 39 |
-| holos | 39 | 3.1 → 0.4 | 17 | 5 of 11 |
-| sprava | 193 | 2.3 → 1.5 | 127 | 21 of 44 |
-| skills | 9 | 0.5 → 0.9 | 3 | 3 of 6 |
+| Repository | Merged since v0.3 | Mean Codex rounds per change, before → after | No tier named | Touch a sensitive path | Of those, not named as B | Of those, no mention of smoke |
+| --- | --- | --- | --- | --- | --- | --- |
+| aiq | 87 | 4.0 → 1.8 | 8 | 21 | 0 | 7 |
+| holos | 39 | 3.1 → 0.4 | 12 | 11 | 0 | 5 |
+| sprava | 193 | 2.3 → 1.5 | 122 | 102 | 66 | 76 |
+| skills | 9 | 0.5 → 0.9 | 1 | 7 | 0 | 3 |
+
+A tier counts as named when "tier B" or the like appears anywhere in the description, comments or commit messages. "Touch a sensitive path" applies each repository's own path list to the changed files.
 
 - Review rounds fell in the three repositories that had many. Median time from first commit to merge did not fall in all of them: aiq 0.6 h → 1.0 h, holos 1.0 h → 0.3 h, sprava 1.1 h → 0.9 h.
-- Changes that touch a sensitive path were merged as tier C or with no tier, without the second review that tier B asks for.
-- Version-only changes were recorded as C, so the release smoke check was never asked for.
-- `Escape:` lines are almost absent. sprava has none, while its pull request descriptions show about eleven fixes for defects found in use. The number this process is judged by is not being collected.
+- In sprava, two thirds of the changes to sensitive paths name no tier, so nobody can tell whether they got the second review that tier B asks for.
+- Some version-only changes were recorded as C, so the release smoke check was never asked for.
+- `Escape:` lines are almost absent: 8 in these 328 changes, none in sprava, where several descriptions report fixing something found in use. The number this process is judged by is not being collected.
 
 Every one of these is a rule that exists and was not followed. More text will not fix that.
 
 ## Decision
 
-1. **A record check**, `actions/pr-record`, a composite action that each repository calls from a short workflow. It reads the pull request's description and changed files and the repository's path list, and fails when the record is missing or claims a lower tier than the files require. It is one Python file with no dependencies, and also runs by hand: `python3 -I actions/pr-record/pr_record.py --repo OWNER/NAME --pr N`.
-2. **One path list per repository**, `.github/tiers.txt`, one glob a line. `AGENTS.md` points to it and no longer carries its own copy. The check reads the list from the base branch, so a change cannot loosen the rule it is judged by.
-3. **The record lives in the pull request's description**, where the check can read it and an edit starts the check again. `Escape:` becomes a required line whose usual value is `none`.
-4. **A monthly report**, `tools/process_report.py`, run by a scheduled workflow here. It repeats the table above for the public repositories and writes it to one issue. No private repository is read.
-5. **Continuous integration here.** This repository has 190 tests and nothing ran them.
-
-What the check does not do: judge whether a review was good, read the review, run tests, or decide anything about code. It checks that the required steps were claimed for the right tier. A false claim is still possible; a forgotten step is not.
+1. **A review-record check**, `actions/pr-record`: a composite action that each repository calls from a short workflow, and one Python file with no dependencies that also runs by hand (`python3 -I actions/pr-record/pr_record.py --repo OWNER/NAME --pr N`). It reads the pull request's description and changed files and the repository's path list. [The process text](../process.md#checks) lists what it fails on.
+2. **One path list per repository**, `.github/tiers.txt`, one glob a line. `AGENTS.md` points to it and carries no copy. The list on the default branch applies; a change can add paths to it and cannot loosen it. An entry that matches no file fails, so a rename cannot drop a file from the list unnoticed.
+3. **The record lives in the pull request's description**, where an edit starts the check again.
+4. **`Escape:` takes one of a few answers**, and a bare "none" is refused.
+5. **A monthly report**, `tools/process_report.py`, run by a scheduled workflow that writes to one issue. It refuses a repository that is not public.
+6. **Continuous integration here.** This repository has about 200 tests and nothing ran them.
 
 ## Alternatives not taken
 
-- **Extend the runner in this repository.** It is about 5,700 lines, returns "incomplete" for every consumer, and no session has used it. The need is 200 lines.
+- **Extend the runner in this repository.** It is about 5,700 lines, returns "incomplete" for every consumer, and no session has used it. The need is under 300 lines.
 - **Local hooks.** sprava has good ones, and changes still merged without a record. A hook runs only in a clone that installed it.
 - **Work out the tier and write the record automatically.** The tier floor can be computed, but triggers, the reviewer and the smoke result cannot.
 - **A bot that comments or labels.** It needs write access and produces noise. A failed check with a clear message does the same.
 
 ## Failure behavior
 
-A missing or malformed path list, an API error, or more changed files than the API returns is a failed check with the reason in the log, never a pass. The action has read-only permissions, checks out no code, and treats the description, the file names and the list as data.
+A missing or malformed path list, an API error, or an incomplete answer from GitHub is a failed check with the reason in the log, never a pass. The action has read-only permissions, checks out no code from the change, and treats the description, file names and list as data. The workflow file itself comes from the change, so someone who edits it can get past the check; that edit is visible in the diff.
+
+## Critique
+
+One independent critique was made before the code was finished, against the consumers' scripts and recent changes. Taken from it:
+
+- Release needs only its tier line before merge, because the artifact does not exist yet. The website repository is left out: its publisher opens and merges its own pull request within seconds, and a check would stop a release half way.
+- Version-only changes are decided before the path list, or every sprava version bump would be B.
+- The `Full suite:` line is not checked. Where CI runs the suite, the suite itself is required.
+- `Reviewed:` needs a commit and a reviewer, and "in progress" does not count. Repositories that name two reviewers for B need two lines.
+- Additions to the list in the change under review count. Entries that match nothing fail.
+- No rule for flags. The one group of paths that uses it stays a reviewer's question.
+- No trial period in which the check reports and blocks nothing: a check nobody has to pass is the problem being fixed.
+
+Not taken: asking for `Escape:` only when the title says "fix". Titles of fixes in sprava read "Let weekly cleanup leave cloud-only backup data in place"; most would be missed. The line is always asked for and has no default answer.
 
 ## Rollout
 
-Each repository gets one change: `.github/tiers.txt`, the caller workflow pinned to a commit of this repository, and the shortened block in `AGENTS.md`. After it has passed on a few changes, the owner makes it a required check. Until then it reports and blocks nothing.
+Each repository gets one change: `.github/tiers.txt`, the caller workflow pinned to a commit of this repository, and the shorter block in `AGENTS.md`. The owner then makes the check required. Order: sprava, where most of the gap is, then aiq, holos and skills.
