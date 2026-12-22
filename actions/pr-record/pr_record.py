@@ -16,7 +16,7 @@ import sys
 
 LIST_PATH = ".github/tiers.txt"
 MAX_FILES = 3000  # GitHub returns no more for one pull request.
-ORDER = ["DOCS", "C", "RELEASE", "B", "A"]
+ORDER = ["DOCS", "RELEASE", "C", "B", "A"]  # Release is only for version lines, so next to code it is C.
 SHOW = {"DOCS": "Docs", "RELEASE": "Release"}
 REQUIRED = {"A": ("Reviewed", "Smoke", "Escape"), "B": ("Reviewed", "Smoke", "Escape"), "C": ("Reviewed", "Escape")}
 ESCAPE = (
@@ -24,11 +24,18 @@ ESCAPE = (
     "the change that introduced it and its tier"
 )
 SWITCHES = ("ships-on-merge", "two-reviewers-for-B")
-# These instruct agents or gate merges, so they are never only documentation.
+# These instruct agents, gate merges or ship inside a product, so they are never only documentation.
 NEVER_DOCS = re.compile(
-    r"(^|/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$|(^|/)(agents|commands|skills|prompts|hooks|\.github|\.claude|\.codex|\.agents)/",
+    r"(^|/)(AGENTS|CLAUDE|GEMINI|SKILL|instructions)\.md$"
+    r"|(^|/)(agents|commands|skills|prompts|hooks|\.github|\.claude|\.codex|\.agents)/"
+    r"|(^|/)(Sources|src|Resources|templates|plugins)/(?!(.*/)?(README|CHANGELOG)\.md$)",
     re.I,
 )
+COMMIT = re.compile(r"\b(?!20\d{6}\b)[0-9a-f]{7,40}\b")  # eight digits that start with 20 are a date
+UNFINISHED = re.compile(r"\b(in progress|to follow|will follow|pending|(is|are|now|still) running)\b|^\W*running\b", re.I)
+NEGATED = re.compile(r"\b(no|not|none|nothing|never|without)\b", re.I)
+PLACEHOLDER = re.compile(r"(tbd|todo|pending|later|to follow|in progress)\b|\W*$", re.I)
+REVIEWERS = ("astra", "hostile-eyes", "codex", "claude")  # astra before codex: it is a model Codex runs
 FIELD = re.compile(r"^[\s>*_`-]*(tier|reviewed|smoke|escape)\b[*_`]*\s*:[*_`]*\s*(.*)$", re.I)
 
 
@@ -120,7 +127,7 @@ class Rules:
         if not patterns or changed.get("status") != "modified" or not changed.get("patch"):
             return False
         lines = [
-            line[1:] for line in changed["patch"].splitlines()
+            line[1:] for line in changed["patch"].split("\n")
             if line[:1] in "+-" and line[1:].strip()
         ]
         return bool(lines) and all(any(p.search(line) for p in patterns) for line in lines)
@@ -132,8 +139,7 @@ def floor(rules: Rules, files: list[dict]) -> tuple[str, list[str]]:
     if not tiers:
         raise Problem("the pull request changes no files")
     found = set(tiers.values())
-    # Version-only means the whole change is: next to code it is ordinary code.
-    lowest = "C" if found >= {"RELEASE", "C"} and "B" not in found else max(found, key=ORDER.index)
+    lowest = max(found, key=ORDER.index)
     return lowest, sorted(name for name, tier in tiers.items() if tier == lowest)
 
 
@@ -150,15 +156,30 @@ def record(body: str) -> dict[str, list[str]]:
     return fields
 
 
+def unfinished(line: str) -> str | None:
+    """The part of a `Reviewed:` line that says a review has not ended. "No review was pending" does not."""
+    parts = re.split(r"[.;,()]\s|[.;,()]$", line)
+    return next((part.strip() for part in parts if UNFINISHED.search(part) and not NEGATED.search(part)), None)
+
+
+def reviewer(line: str) -> str | None:
+    """Who a `Reviewed:` line names. Two sessions of one reviewer are one reviewer."""
+    found = re.search(r"\bby\s+((?:(?:a|the|one|fresh|new|local|hosted|cloud|github)\s+)*[^\s.;]+[^.;]*)", line, re.I)
+    if not found or not COMMIT.search(line):
+        return None
+    text = found.group(1).lower()
+    known = next((name for name in REVIEWERS if name in text), None)
+    return known or re.sub(r"^((a|the|one|fresh|new|local|hosted|cloud|github)\s+)*", "", text).split()[0].strip(",()`*_")
+
+
 def reviewed(rules: Rules, tier: str, lines: list[str]) -> str | None:
     """What is wrong with the `Reviewed:` lines, if anything."""
-    if tier == "C" and "ships-on-merge" not in rules.switches and re.match(r"pending, due\s+\S", lines[0], re.I):
+    if tier == "C" and "ships-on-merge" not in rules.switches and re.match(r"pending, due\s+\S", lines[-1], re.I):
         return None
-    done = [
-        line for line in lines
-        if re.search(r"\b[0-9a-f]{7,40}\b", line) and re.search(r"\bby\s+\S", line)
-        and not re.search(r"\b(in progress|pending|running|to follow)\b", line, re.I)
-    ]
+    waiting = next(filter(None, map(unfinished, lines)), None)
+    if waiting:
+        return f"a `Reviewed:` line says a review has not ended: {waiting[:80]!r}"
+    done = {reviewer(line) for line in lines} - {None}
     if not done:
         return "`Reviewed:` must name a commit and who reviewed it, once the review is done: `Reviewed: <commit> by <reviewer>`"
     if tier == "B" and "two-reviewers-for-B" in rules.switches and len(done) < 2:
@@ -190,13 +211,16 @@ def check(rules: Rules, files: list[dict], body: str) -> tuple[str, list[str]]:
     triggers = re.search(r"\btriggers?:\s*([^;|]*[^;|\s])", line, re.I)
     if not triggers or triggers.group(1).startswith("<"):
         problems.append("the `Tier:` line must say which triggers the change matches: `Tier: C; triggers: none`")
-    elif tier == "C" and not re.match(r"(none|no|n/a)\b", triggers.group(1), re.I):
+    elif tier in ("C", "RELEASE") and not re.match(r"(none|no|n/a)\b", triggers.group(1), re.I):
         problems.append(f"a change that matches a trigger is tier B, and this one names: {triggers.group(1)[:80]}")
     for name in REQUIRED.get(tier, ()):
         if name not in fields:
             problems.append(f"tier {tier} needs a `{name}:` line" + (f": {ESCAPE}" if name == "Escape" else ""))
     if tier in REQUIRED and "Reviewed" in fields:
         problems += filter(None, [reviewed(rules, tier, fields["Reviewed"])])
+    for name in set(REQUIRED.get(tier, ())) & {"Smoke", "Escape"} & set(fields):
+        if PLACEHOLDER.match(fields[name][-1]):
+            problems.append(f"`{name}:` is not filled in: {fields[name][-1][:80]!r}")
     if tier in REQUIRED and re.fullmatch(r"(none|no|n/a)\.?", fields.get("Escape", [""])[-1], re.I):
         problems.append(f"`Escape:` needs more than that: {ESCAPE}")
     return tier, problems
@@ -265,7 +289,7 @@ def main() -> int:
         tier, problems = "", [str(exc)]
     mark = "::error title=Review record::" if os.environ.get("GITHUB_ACTIONS") else "pr-record: "
     for problem in problems:
-        print(mark + problem)
+        print(mark + re.sub(r"[\r\n]+", " ", problem))  # a file name may hold a newline
     if problems:
         print("The record's form is in https://github.com/orlenko/software-quality/blob/main/docs/process.md#record")
         print("Editing the description runs this check again.")

@@ -15,12 +15,17 @@ import process_report as report  # noqa: E402
 NOW = dt.datetime(2030, 2, 1, tzinfo=dt.timezone.utc)
 
 
-def pull(number=1, body="", comments=(), state="SUCCESS", path="a.py", merged="2030-01-20T12:00:00Z"):
+def ran(name, conclusion, at, event="pull_request"):
+    source = {"workflowRun": {"event": event, "workflow": {"name": "checks"}}}
+    return {"__typename": "CheckRun", "name": name, "conclusion": conclusion, "startedAt": f"2030-01-20T{at}:00Z", "checkSuite": source}
+
+
+def pull(number=1, body="", comments=(), checks=(), path="a.py", merged="2030-01-20T12:00:00Z"):
     return {
         "number": number, "title": f"Change {number}", "body": body, "createdAt": "2030-01-20T10:00:00Z",
         "mergedAt": merged, "updatedAt": merged, "files": {"nodes": [{"path": path}]},
         "commits": {"nodes": [{"commit": {"authoredDate": "2030-01-20T08:00:00Z"}}]},
-        "head": {"nodes": [{"commit": {"statusCheckRollup": {"state": state}}}]},
+        "head": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": list(checks)}}}}]},
         "reviews": {"nodes": [{"author": {"login": report.REVIEWER}, "commit": {"oid": "a" * 40}}]},
         "comments": {"nodes": [{"author": {"login": who}, "body": text} for who, text in comments]},
     }
@@ -51,19 +56,30 @@ class ReportTests(unittest.TestCase):
 
     def test_the_numbers_of_a_row(self):
         rules = report.pr_record.Rules("B secret/**")
-        cells, _ = self.row(pull(1, path="secret/a.py", state="FAILURE"), pull(2, comments=[(report.REVIEWER, "clean")]), rules=rules)
-        self.assertEqual(cells, ["r", "2", "1.5", "4.0", "50%", "#1", "none", "0"])
+        cells, _ = self.row(pull(1, path="secret/a.py", checks=[ran("test", "FAILURE", "09:00")]), pull(2, comments=[(report.REVIEWER, "clean")]), rules=rules)
+        self.assertEqual(cells, ["r", "2", "1.5", "4.0", "50%", "o/r#1", "none", "0"])
+
+    def test_the_newest_run_of_a_check_counts(self):
+        edited = [ran("pr-record", "FAILURE", "09:00"), ran("pr-record", "CANCELLED", "09:01"), ran("pr-record", "SUCCESS", "09:02")]
+        broken = [ran("test", "SUCCESS", "09:00"), ran("test", "FAILURE", "09:05")]
+        status = [{"__typename": "StatusContext", "context": "build", "state": "FAILURE", "createdAt": "2030-01-20T09:00:00Z"}]
+        self.assertEqual([report.ran_red(pull(checks=runs)) for runs in (edited, broken, status, [])], [False, True, True, False])
+
+    def test_a_version_only_change_is_not_a_sensitive_one(self):
+        rules = report.pr_record.Rules("B secret/**")
+        cells, _ = self.row(pull(1, path="secret/plist", body="Tier: Release; triggers: none\nSmoke: opened"), rules=rules)
+        self.assertEqual(cells[4], "0%")
 
     def test_only_a_named_cause_is_an_escape(self):
-        plain = [pull(n, body=f"Escape: {text}") for n, text in enumerate(("not a fix", "found by review", "none"))]
-        cells, escapes = self.row(*plain, pull(9, body="Escape: #4, tier C"))
-        self.assertEqual((cells[-1], len(escapes)), ("1", 1))
+        plain = [pull(n, body=f"Escape: {text}") for n, text in enumerate(("not a fix", "found by review", "found by tests", "none"))]
+        cells, escapes = self.row(*plain, pull(9, body="Escape: #4, tier C"), pull(8, body="Escape: found by use, introduced in #171"))
+        self.assertEqual((cells[-1], len(escapes)), ("2", 2))
         self.assertIn("o/r#9", escapes[0])
 
     def test_a_release_may_give_its_smoke_result_in_a_comment(self):
         body = "Tier: Release; triggers: none"
         cells, _ = self.row(pull(1, body=body), pull(2, body=body, comments=[("owner", "Smoke: installed, opened")]))
-        self.assertEqual(cells[6], "#1")
+        self.assertEqual(cells[6], "o/r#1")
 
     def test_forgotten_pull_requests(self):
         waiting = [

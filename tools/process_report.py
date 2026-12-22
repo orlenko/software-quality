@@ -25,7 +25,8 @@ REVIEWER = "chatgpt-codex-connector"
 QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){visibility
  pullRequests(states:MERGED,first:25,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor}
  nodes{number title body createdAt mergedAt updatedAt files(first:100){nodes{path}}
- commits(first:100){nodes{commit{authoredDate}}} head:commits(last:1){nodes{commit{statusCheckRollup{state}}}}
+ commits(first:100){nodes{commit{authoredDate}}} head:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename
+  ... on CheckRun{name conclusion startedAt checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state createdAt}}}}}}}
  reviews(first:100){nodes{author{login} commit{oid}}} comments(first:100){nodes{author{login} body}}}}}}"""
 
 
@@ -89,9 +90,18 @@ def path_list(repo: str) -> "pr_record.Rules | None":
 
 
 def ran_red(row: dict) -> bool:
-    return any(
-        (item["commit"]["statusCheckRollup"] or {}).get("state") in ("FAILURE", "ERROR") for item in row["head"]["nodes"]
-    )
+    """Whether the newest run of some check on the merged head failed. Editing a description runs one again."""
+    newest: dict[tuple, tuple[str, str]] = {}
+    for item in row["head"]["nodes"]:
+        for run in ((item["commit"]["statusCheckRollup"] or {}).get("contexts") or {}).get("nodes") or []:
+            if run["__typename"] == "CheckRun":
+                source = (run["checkSuite"] or {}).get("workflowRun") or {}
+                key = (run["name"], (source.get("workflow") or {}).get("name"), source.get("event"))
+                when, result = run["startedAt"] or "", run["conclusion"] or ""
+            else:
+                key, when, result = (run["context"],), run["createdAt"], run["state"]
+            newest[key] = max(newest.get(key, ("", "")), (when, result))
+    return any(result in ("FAILURE", "ERROR", "TIMED_OUT") for _, result in newest.values())
 
 
 def summary(repo: str, rows: list[dict], rules: "pr_record.Rules | None") -> tuple[str, list[str]]:
@@ -102,14 +112,15 @@ def summary(repo: str, rows: list[dict], rules: "pr_record.Rules | None") -> tup
     for row in rows:
         fields = pr_record.record(row["body"] or "")
         cause, tier = fields.get("Escape", [""])[-1], fields.get("Tier", [""])[-1]
-        if cause and not re.match(r"(none|no|n/a|not a fix|found by)\b", cause, re.I):
+        if cause and not re.match(r"(none|no|n/a|not a fix|found by (review|tests?))\b", cause, re.I):
             escapes.append(f"{repo}#{row['number']}, {row['title'][:80]}: {cause[:160]}")
         if ran_red(row):
-            red.append(f"#{row['number']}")
+            red.append(f"{repo}#{row['number']}")
         everything = "\n".join([row["body"] or "", *(item["body"] for item in row["comments"]["nodes"])])
         if tier.lower().startswith("release") and "Smoke" not in pr_record.record(everything):
-            unsmoked.append(f"#{row['number']}")
-        if rules and row["files"]["nodes"]:
+            unsmoked.append(f"{repo}#{row['number']}")
+        # The record check only lets a version-only change call itself Release; the patch is not read here.
+        if rules and row["files"]["nodes"] and not tier.lower().startswith("release"):
             sensitive += pr_record.floor(rules, [{"filename": item["path"]} for item in row["files"]["nodes"]])[0] == "B"
     share = f"{round(100 * sensitive / len(rows))}%" if rules else "no list"
     return (

@@ -127,6 +127,8 @@ class RecordTests(unittest.TestCase):
             ("by astra", False),
             ("abc1234", False),
             ("running locally, results will follow", False),
+            ("abc1234 by astra, clean. No hosted review appeared or was pending.", True),
+            ("20301222 by astra", False),
             ("pending", False),
             ("pending, due 18:00", True),
         ]:
@@ -137,10 +139,35 @@ class RecordTests(unittest.TestCase):
         body = "Tier: C; triggers: none\nReviewed: pending, due 18:00\nEscape: not a fix\n"
         self.assertEqual(len(pr_record.check(ships, self.plain, body)[1]), 1)
 
+    def test_one_unfinished_review_is_enough_to_fail(self):
+        body = "Tier: B; triggers: none\nSmoke: ran\nReviewed: def5678 by astra, fix re-review in progress\n" + FULL
+        self.assertIn("fix re-review in progress", self.problems(self.sensitive, body)[0])
+
+    def test_release_is_only_for_version_lines(self):
+        for body in ("Tier: Release; triggers: none", "Tier: Release; triggers: none\n" + FULL):
+            with self.subTest(body=body):
+                self.assertIn("at least C: internal/other.go", self.problems([changed("internal/other.go")], body)[0])
+        version = [changed("internal/version.go", '-const Version = "1"\n+const Version = "2"')]
+        self.assertEqual(self.problems(version, "Tier: Release; triggers: none"), [])
+        self.assertIn("is tier B", self.problems(version, "Tier: Release; triggers: (2) keychain")[0])
+        hidden = [changed("internal/version.go", '-const Version = "1"\n+const Version = "2"\n+\rleak()')]
+        self.assertEqual(pr_record.floor(self.rules, hidden)[0], "C")
+
+    def test_instructions_shipped_in_a_product_are_not_documentation(self):
+        for name, expected in (("Sources/Store/Templates/tax/instructions.md", "C"), ("Sources/Store/README.md", "DOCS"), ("plugins/x/skills/y/SKILL.md", "C"), ("docs/guide.md", "DOCS")):
+            with self.subTest(name=name):
+                self.assertEqual(pr_record.floor(self.rules, [changed(name)])[0], expected)
+
+    def test_placeholders_are_not_answers(self):
+        body = "Tier: B; triggers: none\nReviewed: abc1234 by astra\nSmoke: pending\nEscape: TBD\n"
+        self.assertEqual(len(self.problems(self.sensitive, body)), 2)
+
     def test_two_reviewers_where_the_repository_asks_for_them(self):
         rules = pr_record.Rules(LIST + "two-reviewers-for-B\n")
         body = "Tier: B; triggers: none\nSmoke: ran\n" + FULL
         self.assertEqual(len(pr_record.check(rules, self.sensitive, body)[1]), 1)
+        for more in ("Reviewed: def5678 by a fresh local Astra session, fix re-review\n", "Reviewed: abc1234 by the local gpt-6-astra Codex\n"):
+            self.assertEqual(len(pr_record.check(rules, self.sensitive, body + more)[1]), 1)
         for more in ("Reviewed: abc1234 by Codex, clean\n", "Reviewed: Codex is out of quota\n"):
             self.assertEqual(pr_record.check(rules, self.sensitive, body + more)[1], [])
         self.assertEqual(pr_record.check(rules, self.plain, "Tier: C; triggers: none\n" + FULL)[1], [])
