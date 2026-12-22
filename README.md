@@ -42,7 +42,7 @@ workflow v0.2. Other repositories adopt it explicitly through their own `AGENTS.
 The [review-record check](actions/pr-record/action.yml) enforces the parts of it that a
 script can check. A repository adds `.github/tiers.txt` and a workflow like
 [this one](.github/workflows/pr-record.yml), calling
-`orlenko/software-quality/actions/pr-record@<commit>`. To try it on any pull request:
+`orlenko/software-quality/actions/pr-record@main`. To try it on any pull request:
 
 ```sh
 python3 -I actions/pr-record/pr_record.py --repo OWNER/NAME --pr N

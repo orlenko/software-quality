@@ -116,6 +116,7 @@ class RecordTests(unittest.TestCase):
 
     def test_triggers_are_stated_and_raise_the_tier(self):
         self.assertIn("triggers", self.problems(self.plain, "Tier: C\n" + FULL)[0])
+        self.assertIn("triggers", self.problems(self.plain, "Tier: B; triggers: <none | which>\nSmoke: ran\n" + FULL)[0])
         self.assertIn("is tier B", self.problems(self.plain, "Tier: C; triggers: (2) opt-out keys\n" + FULL)[0])
 
     def test_a_review_names_a_commit_and_a_reviewer_and_is_done(self):

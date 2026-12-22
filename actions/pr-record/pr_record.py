@@ -188,7 +188,7 @@ def check(rules: Rules, files: list[dict], body: str) -> tuple[str, list[str]]:
         )
         tier = lowest
     triggers = re.search(r"\btriggers?:\s*([^;|]*[^;|\s])", line, re.I)
-    if not triggers:
+    if not triggers or triggers.group(1).startswith("<"):
         problems.append("the `Tier:` line must say which triggers the change matches: `Tier: C; triggers: none`")
     elif tier == "C" and not re.match(r"(none|no|n/a)\b", triggers.group(1), re.I):
         problems.append(f"a change that matches a trigger is tier B, and this one names: {triggers.group(1)[:80]}")

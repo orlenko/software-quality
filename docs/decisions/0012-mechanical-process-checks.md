@@ -42,6 +42,8 @@ Every one of these is a rule that exists and was not followed. More text will no
 
 A missing or malformed path list, an API error, or an incomplete answer from GitHub is a failed check with the reason in the log, never a pass. The action has read-only permissions, checks out no code from the change, and treats the description, file names and list as data. The workflow file itself comes from the change, so someone who edits it can get past the check; that edit is visible in the diff.
 
+The callers follow this repository's `main` and are not pinned to a commit. The action holds a read-only token and no code, so the worst a bad change here can do is a wrong pass or a wrong failure, and one fix reaches every repository without a pull request in each. That is why `actions/**` is tier B here and CI is required on it.
+
 ## Critique
 
 One independent critique was made before the code was finished, against the consumers' scripts and recent changes. Taken from it:
@@ -58,4 +60,4 @@ Not taken: asking for `Escape:` only when the title says "fix". Titles of fixes 
 
 ## Rollout
 
-Each repository gets one change: `.github/tiers.txt`, the caller workflow pinned to a commit of this repository, and the shorter block in `AGENTS.md`. The owner then makes the check required. Order: sprava, where most of the gap is, then aiq, holos and skills.
+Each repository gets one change: `.github/tiers.txt`, the caller workflow, and the shorter block in `AGENTS.md`. The owner then makes the check required. Order: sprava, where most of the gap is, then aiq, holos and skills.

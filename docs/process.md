@@ -103,4 +103,4 @@ A rule here counts on nobody remembering it. Each repository has:
 - **Its tests, required,** wherever a hosted machine can run them. A local gate stays in place where it already exists.
 - **A release script that refuses** to publish a commit whose required checks have not passed.
 
-A scheduled run here writes a monthly report on the public repositories to an issue: review rounds, time to merge, share of changes on sensitive paths, changes merged with a failed check, releases with no smoke result, and escapes.
+A scheduled run here writes a monthly report on the public repositories to an issue: review rounds, time to merge, share of changes on sensitive paths, changes merged with a failed check, releases with no smoke result, escapes, and pull requests left open and untouched for two weeks.

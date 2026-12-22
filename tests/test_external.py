@@ -918,6 +918,8 @@ class ApprovedPathTests(ExternalCase):
         unsafe=alias/"helper"
         for phase in ("initial","issuance","final"):
             with self.subTest(phase=phase):
+                if phase!="initial" and sys.platform!="darwin":
+                    self.skipTest("the earlier clock readings need macOS's /usr/sbin/sysctl")
                 extra=[]
                 if phase=="final":
                     plan=self.fx.plan();envelope,_=self.fx.facts(plan,7)

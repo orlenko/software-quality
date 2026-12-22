@@ -54,6 +54,20 @@ def merged(repo: str, since: dt.datetime) -> list[dict]:
         after = page["pageInfo"]["endCursor"]
 
 
+def forgotten(repo: str, before: dt.datetime) -> list[str]:
+    """Open pull requests, drafts aside, that nobody has touched since `before`."""
+    done = subprocess.run(
+        ["gh", "pr", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,title,isDraft,updatedAt"],
+        capture_output=True, text=True, timeout=120,
+    )
+    if done.returncode:
+        raise SystemExit(f"{repo}: {done.stderr.strip()[:300]}")
+    return [
+        f"{repo}#{row['number']}, {row['title'][:80]} (since {row['updatedAt'][:10]})"
+        for row in json.loads(done.stdout) if not row["isDraft"] and moment(row["updatedAt"]) < before
+    ]
+
+
 def rounds(row: dict) -> int:
     """Hosted review rounds: heads with findings, plus clean results, which arrive as comments."""
     def by_reviewer(item: dict) -> bool:
@@ -108,6 +122,7 @@ def report(repos: list[str], days: int, today: dt.datetime) -> str:
     since = today - dt.timedelta(days=days)
     with ThreadPoolExecutor(4) as pool:
         data = list(pool.map(lambda repo: (repo, merged(repo, since), path_list(repo)), repos))
+        waiting = list(pool.map(lambda repo: forgotten(repo, today - dt.timedelta(days=14)), repos))
     lines, escapes = [], []
     for repo, rows, rules in data:
         line, found = summary(repo, rows, rules)
@@ -119,7 +134,10 @@ def report(repos: list[str], days: int, today: dt.datetime) -> str:
         "| --- | --- | --- | --- | --- | --- | --- | --- |", *lines, "",
         "**Escapes** (defects found by use, from the records):", "",
         *([f"- {item}" for item in escapes] or ["- none recorded"]), "",
+        "**Open and untouched for 14 days**:", "",
+        *([f"- {item}" for items in waiting for item in items] or ["- none"]), "",
         "What to act on:", "",
+        "- Open and untouched: merge it or close it.",
         "- Merged with a failed check: the check is not required there, or was bypassed.",
         "- More than half of the changes on sensitive paths: the list has grown too wide; propose a trim.",
         "- Two escapes from one area: propose it as a sensitive path or a round-1 question.",
