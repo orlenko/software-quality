@@ -76,4 +76,4 @@ artifact or source counts do not transfer. Native design/finished reviews use
 observed source inspection, not a mechanically enforced reviewer attestation.
 Publish sanitized source IDs/digests/stage reasons only; retain outside paths and
 raw reports privately. The reviewer executed no source, imports, tests, APIs or
-Git writes. See the [project runbook](../toolkit-self-adoption.md).
+Git writes. See the [project runbook](https://github.com/orlenko/software-quality/blob/19e215dae26acd1bd14454825908fea60612cd94/docs/toolkit-self-adoption.md).

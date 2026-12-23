@@ -48,17 +48,17 @@ route's missing evidence, timeout, cleanup uncertainty or malformed extra record
   `3f7f0bb6be8ced3d1e3f47e749449fcac0ef9923d4b56162f16ce9a5ff313142`;
   adapter/protocol `0.1.0`/`1`, final evidence at `908995c`.
 
-The current [configuration](../../quality/schemas/config.json) caps executed checks
-at 600 seconds. [Exports](../../quality_trust.py) omit Git metadata and refuse
-symlinks/gitlinks. The [review contract](../reviewer-protocol.md) requires its accepted
+The current [configuration](https://github.com/orlenko/software-quality/blob/19e215dae26acd1bd14454825908fea60612cd94/quality/schemas/config.json) caps executed checks
+at 600 seconds. [Exports](https://github.com/orlenko/software-quality/blob/19e215dae26acd1bd14454825908fea60612cd94/quality_trust.py) omit Git metadata and refuse
+symlinks/gitlinks. The [review contract](https://github.com/orlenko/software-quality/blob/19e215dae26acd1bd14454825908fea60612cd94/docs/reviewer-protocol.md) requires its accepted
 boundary and labels external attestations. There is **no** current external-check
 receipt or conditional applicability mechanism. Neither existing pin changes here.
 
 ## Proposed boundary and follow-on scope
 
-The [detailed contract](../compatibility-contract-v01.md) is the single specification
+The [detailed contract](https://github.com/orlenko/software-quality/blob/19e215dae26acd1bd14454825908fea60612cd94/docs/compatibility-contract-v01.md) is the single specification
 for input scopes, operator trust, actual controls, freshness, coverage, budgets,
-failure and recovery. The [case data](../cases/compatibility-v01.json) records
+failure and recovery. The [case data](https://github.com/orlenko/software-quality/blob/19e215dae26acd1bd14454825908fea60612cd94/docs/cases/compatibility-v01.json) records
 hypothetical outcomes, never executed results or runtime inputs.
 
 Responsibilities stay explicit: consumer owners establish canonical gate semantics,
