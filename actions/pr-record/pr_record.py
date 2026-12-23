@@ -27,7 +27,7 @@ ESCAPE = (
 # Eight digits that start with 20 are a date, not a commit.
 REVIEW = re.compile(
     r"(?!20\d{6} )(?P<commit>[0-9a-f]{7,40}) by (?P<who>[a-z][a-z0-9-]*), "
-    r"(?:(?P<fixes>fixes only, )?(?P<result>no blockers|blockers fixed|blockers rejected)|(?P<accepted>accepted))", re.I,
+    r"(?:(?P<fixes>fixes only, )?(?P<result>no blockers|blockers fixed|blockers rejected|blockers open)|(?P<accepted>accepted))", re.I,
 )
 QUOTA = re.compile(r"(?P<who>[a-z][a-z0-9-]*) out of quota", re.I)
 PENDING = re.compile(r"pending, due (?!<).*\d.*", re.I)  # a time or a date, not the unfilled form
@@ -172,7 +172,7 @@ def record(body: str) -> dict[str, list[str]]:
 
 def review_form(rules: Rules) -> str:
     names = " | ".join(sorted(rules.reviewers))
-    return f"`Reviewed: <commit> by <{names}>, <no blockers | blockers fixed | blockers rejected>`"
+    return f"`Reviewed: <commit> by <{names}>, <no blockers | blockers fixed | blockers rejected | blockers open>`"
 
 
 def reviewed(rules: Rules, tier: str, lines: list[str], rejected: bool = False) -> str | None:
@@ -208,6 +208,11 @@ def reviewed(rules: Rules, tier: str, lines: list[str], rejected: bool = False) 
             return "a rejected blocker needs its reason: `Rejected: <finding>: <one-line reason>; reviewer marked it blocker`"
         if tier != "C" and not last["accepted"]:
             return "in this tier only the owner may reject a blocker, on the last line: `Reviewed: <commit> by owner, accepted`"
+    if "blockers open" in results and not last["accepted"]:
+        return (
+            "an open blocker blocks the merge: fix it, or record that the owner accepted it, on the last line: "
+            "`Reviewed: <commit> by owner, accepted`"
+        )
     if "blockers fixed" in results and not last["accepted"]:
         if not last["fixes"] or last["result"].lower() == "blockers fixed":
             return (

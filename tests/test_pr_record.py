@@ -186,7 +186,7 @@ class RecordTests(unittest.TestCase):
                 self.assertEqual(self.reviews(*lines, tier="B") == [], elsewhere)
                 self.assertEqual(self.reviews(*lines, rules=ships) == [], elsewhere)
 
-    def test_a_rejected_blocker_is_recorded_as_one(self):
+    def test_a_rejected_or_open_blocker_is_recorded_as_one(self):
         why, first, owner = "Rejected: leak: the file is invented; reviewer marked it blocker", "abc1234 by astra, blockers rejected", "abc1234 by owner, accepted"
         fixed, fix = "abc1234 by codex, blockers fixed", "def5678 by codex, fixes only, no blockers"
         for lines, in_c, in_b in [
@@ -198,6 +198,10 @@ class RecordTests(unittest.TestCase):
             ((fixed, "def5678 by codex, fixes only, blockers rejected", why), True, False),
             ((fixed, "def5678 by codex, fixes only, blockers rejected", why, owner), True, True),
             ((first, fixed, fix, why), True, False),
+            (("abc1234 by astra, blockers open",), False, False),
+            (("abc1234 by astra, blockers open", owner), True, True),
+            ((fixed, "def5678 by codex, fixes only, blockers open"), False, False),
+            ((fixed, "def5678 by codex, fixes only, blockers open", owner), True, True),
         ]:
             with self.subTest(lines=lines):
                 self.assertEqual(self.reviews(*lines) == [], in_c)

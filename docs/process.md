@@ -86,8 +86,8 @@ In the pull request's description. Edit it when a step is done; the check runs a
 
 ```text
 Tier: <C | B | A | Release | Docs>; triggers: <none | which>; flag: <name, if off by default>
-Reviewed: <commit> by <reviewer>, <no blockers | blockers fixed | blockers rejected>
-Reviewed: <commit> by <reviewer>, fixes only, <no blockers | blockers fixed | blockers rejected>
+Reviewed: <commit> by <reviewer>, <no blockers | blockers fixed | blockers rejected | blockers open>
+Reviewed: <commit> by <reviewer>, fixes only, <no blockers | blockers fixed | blockers rejected | blockers open>
 Fixed: <finding>
 Rejected: <finding>: <one-line reason>; <reviewer marked it blocker | not>
 Smoke: <items run and result, or why none>
@@ -98,7 +98,7 @@ The `Reviewed:` lines take these forms and nothing else; notes go on other lines
 
 - "Blockers fixed" also covers a behavior that was removed or turned off. The last line is then a review of that change with no blockers.
 - "Blockers rejected" is for a review whose blockers were all rejected; each has its `Rejected:` line. In B and A the owner confirms it with `Reviewed: <commit> by owner, accepted`.
-- `Reviewed: <commit> by owner, accepted` is also for a blocker the owner accepted at the cap.
+- "Blockers open" is for a review whose blocker is still there. It blocks the merge until it is fixed, and the line then says so, or until the owner accepts it with `Reviewed: <commit> by owner, accepted` as the last line.
 - `Reviewed: <reviewer> out of quota`. Where B takes two reviewers, one is enough only when every other named reviewer has this line.
 - `Reviewed: pending, due <time>` is for C only (stop rule 11). Anywhere else, and once a review has started, it blocks until a review of the whole change is on a line below it.
 
