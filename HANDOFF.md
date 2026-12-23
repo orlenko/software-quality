@@ -12,7 +12,7 @@ What this repository holds and what a new maintainer session needs to know. The 
 
 ## What was here
 
-A quality runner with configuration in each consumer's `.quality/` folder. Nothing used it, and [decision 0013](docs/decisions/0013-retire-quality-runner.md) removed it. That decision links the last commit that had it.
+A quality runner with configuration in each consumer's `.quality/` folder. Nothing used it, and [decision 0013](docs/decisions/0013-retire-quality-runner.md) removed it. That decision links a commit that has it.
 
 ## Scope
 

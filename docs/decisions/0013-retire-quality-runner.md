@@ -14,10 +14,10 @@ These stay:
 
 - [the review and test process](../process.md), the [review roles](../review-roles.md) and the retired v0.2 pages;
 - [the review-record check and the monthly report](0012-mechanical-process-checks.md), with their tests;
-- these decisions, as history. Links in them to removed files now point to the last commit that had them;
+- these decisions, as history. Links in them to removed files now point to a commit that has them;
 - [the development standard](../development-standard.md), unchanged. It says it is frozen as runner policy 0.1. With no runner, nothing depends on its bytes, and the owner may drop or edit it in another change.
 
-The last commit with the runner is [`19e215d`](https://github.com/orlenko/software-quality/tree/19e215dae26acd1bd14454825908fea60612cd94). Repositories that pinned an earlier commit can still read it there.
+All of the runner can be read at [`19e215d`](https://github.com/orlenko/software-quality/tree/19e215dae26acd1bd14454825908fea60612cd94), the head of `main` before decision 0012. Repositories that pinned an earlier commit can still read it there.
 
 ## Alternatives not taken
 
