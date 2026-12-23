@@ -140,6 +140,8 @@ class RecordTests(unittest.TestCase):
             ("pending", False),
             ("astra out of quota", False),
             ("pending, due 18:00", True),
+            ("pending, due <time>", False),
+            ("pending, due soon", False),
         ]:
             body = f"Tier: C; triggers: none\nReviewed: {line}\nEscape: not a fix\n"
             with self.subTest(line=line):
@@ -148,7 +150,8 @@ class RecordTests(unittest.TestCase):
 
     def reviews(self, *lines, tier="C", rules=None):
         files = self.plain if tier == "C" else self.sensitive
-        body = f"Tier: {tier}; triggers: none\nSmoke: ran\nEscape: not a fix\n" + "".join(f"Reviewed: {line}\n" for line in lines)
+        body = f"Tier: {tier}; triggers: none\nSmoke: ran\nEscape: not a fix\n"
+        body += "".join(line + "\n" if line.startswith("Rejected:") else f"Reviewed: {line}\n" for line in lines)
         return pr_record.check(rules or self.rules, files, body)[1]
 
     def test_a_review_may_be_pending_only_in_tier_c_where_a_merge_does_not_ship(self):
@@ -156,8 +159,53 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(self.reviews("pending, due 18:00"), [])
         self.assertEqual(len(self.reviews("pending, due 18:00", rules=ships)), 1)
         self.assertEqual(len(self.reviews("pending, due 18:00", tier="B")), 1)
-        for rules in (self.rules, ships):  # stop rule 11: the review is added to the record later
-            self.assertEqual(self.reviews("pending, due 18:00", "abc1234 by astra, no blockers", rules=rules), [])
+
+    def test_pending_beside_other_lines(self):
+        """Stop rule 11: the review is added below the pending line when it is done."""
+        ships = pr_record.Rules(LIST + "ships-on-merge\n")
+        wait, first, second = "pending, due 18:00", "abc1234 by astra, no blockers", "abc1234 by codex, no blockers"
+        fixed, fix = "abc1234 by astra, blockers fixed", "def5678 by codex, fixes only, no blockers"
+        out = ("astra out of quota", "codex out of quota")
+        for lines, plain, elsewhere in [  # elsewhere: tier B, or a merge that ships
+            ((wait, first), True, True),
+            ((wait, fixed, fix), True, True),
+            ((*out, wait, first), True, True),
+            ((first, wait, second), True, True),
+            ((*out, wait), True, False),
+            ((wait, *out), True, False),
+            ((out[0], wait), True, False),
+            ((first, wait), False, False),
+            ((fixed, fix, wait), False, False),
+            ((fixed, wait, fix), False, False),
+            ((wait, fixed), False, False),
+            ((wait, fix), False, False),
+            (out, False, False),
+        ]:
+            with self.subTest(lines=lines):
+                self.assertEqual(self.reviews(*lines) == [], plain)
+                self.assertEqual(self.reviews(*lines, tier="B") == [], elsewhere)
+                self.assertEqual(self.reviews(*lines, rules=ships) == [], elsewhere)
+
+    def test_a_rejected_or_open_blocker_is_recorded_as_one(self):
+        why, first, owner = "Rejected: leak: the file is invented; reviewer marked it blocker", "abc1234 by astra, blockers rejected", "abc1234 by owner, accepted"
+        fixed, fix = "abc1234 by codex, blockers fixed", "def5678 by codex, fixes only, no blockers"
+        for lines, in_c, in_b in [
+            ((first,), False, False),
+            ((first, why), True, False),
+            ((first, why, owner), True, True),
+            ((first, owner), False, False),
+            ((fixed, first, why), False, False),
+            ((fixed, "def5678 by codex, fixes only, blockers rejected", why), True, False),
+            ((fixed, "def5678 by codex, fixes only, blockers rejected", why, owner), True, True),
+            ((first, fixed, fix, why), True, False),
+            (("abc1234 by astra, blockers open",), False, False),
+            (("abc1234 by astra, blockers open", owner), True, True),
+            ((fixed, "def5678 by codex, fixes only, blockers open"), False, False),
+            ((fixed, "def5678 by codex, fixes only, blockers open", owner), True, True),
+        ]:
+            with self.subTest(lines=lines):
+                self.assertEqual(self.reviews(*lines) == [], in_c)
+                self.assertEqual(self.reviews(*lines, tier="B") == [], in_b)
 
     def test_a_fixed_blocker_needs_a_review_of_the_fix(self):
         first, fix = "abc1234 by astra, blockers fixed", "def5678 by codex, fixes only, no blockers"
@@ -207,6 +255,26 @@ class RecordTests(unittest.TestCase):
             with self.subTest(more=more):
                 self.assertEqual(self.reviews(astra, *more, tier="B", rules=rules) == [], good)
         self.assertEqual(self.reviews(astra, rules=rules), [])
+
+    def test_a_second_reviewer_is_asked_for_while_one_is_available(self):
+        rules = pr_record.Rules(LIST + "reviewer hostile-eyes\ntwo-reviewers-for-B\n")
+        one, two = "abc1234 by astra, no blockers", "abc1234 by hostile-eyes, no blockers"
+        no_codex, no_eyes = "codex out of quota", "hostile-eyes out of quota"
+        for lines, good in [
+            ((one, no_codex), False),
+            ((one, no_codex, no_eyes), True),
+            ((one, "astra out of quota", no_codex), False),
+            ((one, two), True),
+            ((no_codex, one, two), True),
+            ((no_codex, no_eyes, "astra out of quota"), False),
+        ]:
+            with self.subTest(lines=lines):
+                self.assertEqual(self.reviews(*lines, tier="B", rules=rules) == [], good)
+
+    def test_a_missing_line_is_named_with_its_form(self):
+        found = self.problems(self.sensitive, "Tier: B; triggers: none")
+        for problem, form in zip(found, ("<commit> by <astra | codex>", "items run", "`not a fix`"), strict=True):
+            self.assertIn(form, problem)
 
     def test_escape_takes_a_real_answer(self):
         for answer, good in (("none", False), ("no", False), ("not a fix", True), ("found by review", True), ("found by tests.", True), ("#171, tier C", True), ("found by use, from 0a1b2c3, tier B", True), ("unknown, tier unknown", True), ("found by the owner", False), ("not applicable", False)):
