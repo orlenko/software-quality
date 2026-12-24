@@ -39,6 +39,17 @@ a tier from the changed files, one review round, capped fix re-reviews, the full
 suite once on the final head, and a short record. It replaces the manual review
 workflow v0.2. Other repositories adopt it explicitly through their own `AGENTS.md`.
 
+The [review-record check](actions/pr-record/action.yml) enforces the parts of it that a
+script can check. A repository adds `.github/tiers.txt` and a workflow like
+[this one](.github/workflows/pr-record.yml), calling
+`orlenko/software-quality/actions/pr-record@main`. To try it on any pull request:
+
+```sh
+python3 -I actions/pr-record/pr_record.py --repo OWNER/NAME --pr N
+```
+
+`python3 -I tools/process_report.py OWNER/NAME ...` prints how the process is going.
+
 ```sh
 git clone https://github.com/orlenko/software-quality.git
 cd software-quality

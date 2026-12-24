@@ -22,12 +22,14 @@ This repository follows the [review and test process v0.3](docs/process.md), app
 
 Local facts for this repository:
 
-- **Tiers.** There is no sensitive-path list here today, so code and configuration changes are C and Markdown-only changes are Docs. The runner is a pilot with no consumer route; when it gains one, the owner adds a path list.
+- **Tiers.** The path list is [`.github/tiers.txt`](.github/tiers.txt): the actions that other repositories run are B. Other code and configuration changes are C and Markdown-only changes are Docs. The runner is a pilot with no consumer route; when it gains one, the owner adds it to the list.
+- **Triggers.** A change is also B when it lets a pull request pass the review-record check that should fail it.
+- **Round-1 question.** What lets a change with a missing or false record pass, or blocks a repository's release for no reason?
 - **Process text.** A change to `docs/process.md` or to this section needs the owner's approval before it is merged. Do not follow the review, re-review, retest, record or adoption rules in `docs/development-standard.md`; v0.3 replaced them.
 - **Frozen file.** `docs/development-standard.md` is embedded in the runner package as policy 0.1 with a recorded digest. Do not edit it; put process changes in `docs/process.md`.
 - **Design.** A new module, dependency, stored format or external effect gets a short design note under `docs/decisions/` and one independent critique before code.
 - **Reviewer.** One independent adversarial review of the diff per change, by a fresh reviewer that did not write it.
-- **Tests.** Focused: `python3 -I -S tools/test.py --match <regex>`; full, once on the final head: `python3 -I -S tools/test.py`. Markdown-only changes get a link, factual-status and publication check instead.
+- **Tests.** Focused: `python3 -I -S tools/test.py --match <regex>`; full, once on the final head: `python3 -I -S tools/test.py`. CI runs the full suite on every pull request. Markdown-only changes get a link, factual-status and publication check instead.
 - **Owner decisions about process** are added below as dated lines.
 
 2026-11-13: the owner approved process v0.3 for this repository and for the consumer repositories whose `AGENTS.md` points to it.
