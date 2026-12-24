@@ -13,6 +13,17 @@ The review and test process shared by several personal repositories, and the scr
 
 Add `.github/tiers.txt`, the repository's list of sensitive paths ([this repository's](.github/tiers.txt) shows the form), and a workflow like [this one](.github/workflows/pr-record.yml) that calls `orlenko/software-quality/actions/pr-record@main`. To try it on any pull request:
 
+The [review-record check](actions/pr-record/action.yml) enforces the parts of it that a
+script can check. A repository adds `.github/tiers.txt` and a workflow like
+[this one](.github/workflows/pr-record.yml), calling
+`orlenko/software-quality/actions/pr-record@main`. To try it on any pull request:
+
+```sh
+python3 -I actions/pr-record/pr_record.py --repo OWNER/NAME --pr N
+```
+
+`python3 -I tools/process_report.py OWNER/NAME ...` prints how the process is going.
+
 ```sh
 python3 -I actions/pr-record/pr_record.py --repo OWNER/NAME --pr N
 ```

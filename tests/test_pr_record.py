@@ -121,105 +121,54 @@ class RecordTests(unittest.TestCase):
         self.assertIn("triggers", self.problems(self.plain, "Tier: B; triggers: <none | which>\nSmoke: ran\n" + FULL)[0])
         self.assertIn("is tier B", self.problems(self.plain, "Tier: C; triggers: (2) opt-out keys\n" + FULL)[0])
 
-    def test_the_review_line_has_one_form(self):
+    def test_a_review_names_a_commit_and_a_known_reviewer(self):
         for line, good in [
             ("abc1234 by astra, no blockers", True),
             ("`abc1234` by **astra**, no blockers.", True),
-            ("ABC1234 by Astra, No blockers", True),
-            ("abc1234 by astra", False),
-            ("abc1234 by astra, no blockers \u2014 fix re-review in progress", False),
-            ("abc1234 by astra, no blockers but the hosted review is still running", False),
-            ("abc1234 by astra, clean. No hosted review was pending", False),
-            ("abc1234 by local astra, no blockers", False),
+            ("ABC1234 by Astra", True),
+            ("abc1234 by astra (whole change), one blocker, fixed in def5678", True),
+            ("abc1234 by astra, blockers open", True),  # what a review found is for people to judge
             ("abc1234 by somebody, no blockers", False),
+            ("abc1234 by astra-next, no blockers", False),
+            ("abc1234 by local astra, no blockers", False),
             ("abc1234 by <reviewer>, no blockers", False),
-            ("abc1234 by owner, no blockers", False),
-            ("abc1234 by astra, accepted", False),
+            ("abc1234 by owner, accepted", False),
+            ("not abc1234 by astra", False),
             ("20301222 by astra, no blockers", False),
+            ("abc123 by astra, no blockers", False),
             ("by astra, no blockers", False),
+            ("yes", False),
             ("pending", False),
             ("astra out of quota", False),
             ("pending, due 18:00", True),
             ("pending, due <time>", False),
             ("pending, due soon", False),
         ]:
-            body = f"Tier: C; triggers: none\nReviewed: {line}\nEscape: not a fix\n"
             with self.subTest(line=line):
-                self.assertEqual(self.problems(self.plain, body) == [], good)
-        self.assertIn("<astra | codex>", self.problems(self.plain, "Tier: C; triggers: none\nReviewed: x\nEscape: not a fix")[0])
+                self.assertEqual(self.reviews(line) == [], good)
+        self.assertIn("<astra | codex>", self.reviews("x")[0])
 
     def reviews(self, *lines, tier="C", rules=None):
         files = self.plain if tier == "C" else self.sensitive
         body = f"Tier: {tier}; triggers: none\nSmoke: ran\nEscape: not a fix\n"
-        body += "".join(line + "\n" if line.startswith("Rejected:") else f"Reviewed: {line}\n" for line in lines)
+        body += "".join(f"Reviewed: {line}\n" for line in lines)
         return pr_record.check(rules or self.rules, files, body)[1]
+
+    def test_other_lines_beside_a_review_do_not_matter(self):
+        review = "abc1234 by astra, blockers fixed"
+        for other in ("pending, due 18:00", "0123456 by owner, accepted", "the fix, by hand", "codex out of quota"):
+            for lines in ((review, other), (other, review)):
+                with self.subTest(lines=lines):
+                    self.assertEqual(self.reviews(*lines), [])
+                    self.assertEqual(self.reviews(*lines, tier="B"), [])
 
     def test_a_review_may_be_pending_only_in_tier_c_where_a_merge_does_not_ship(self):
         ships = pr_record.Rules(LIST + "ships-on-merge\n")
-        self.assertEqual(self.reviews("pending, due 18:00"), [])
-        self.assertEqual(len(self.reviews("pending, due 18:00", rules=ships)), 1)
-        self.assertEqual(len(self.reviews("pending, due 18:00", tier="B")), 1)
-
-    def test_pending_beside_other_lines(self):
-        """Stop rule 11: the review is added below the pending line when it is done."""
-        ships = pr_record.Rules(LIST + "ships-on-merge\n")
-        wait, first, second = "pending, due 18:00", "abc1234 by astra, no blockers", "abc1234 by codex, no blockers"
-        fixed, fix = "abc1234 by astra, blockers fixed", "def5678 by codex, fixes only, no blockers"
-        out = ("astra out of quota", "codex out of quota")
-        for lines, plain, elsewhere in [  # elsewhere: tier B, or a merge that ships
-            ((wait, first), True, True),
-            ((wait, fixed, fix), True, True),
-            ((*out, wait, first), True, True),
-            ((first, wait, second), True, True),
-            ((*out, wait), True, False),
-            ((wait, *out), True, False),
-            ((out[0], wait), True, False),
-            ((first, wait), False, False),
-            ((fixed, fix, wait), False, False),
-            ((fixed, wait, fix), False, False),
-            ((wait, fixed), False, False),
-            ((wait, fix), False, False),
-            (out, False, False),
-        ]:
+        for lines in (("pending, due 18:00",), ("astra out of quota", "pending, due 18:00")):
             with self.subTest(lines=lines):
-                self.assertEqual(self.reviews(*lines) == [], plain)
-                self.assertEqual(self.reviews(*lines, tier="B") == [], elsewhere)
-                self.assertEqual(self.reviews(*lines, rules=ships) == [], elsewhere)
-
-    def test_a_rejected_or_open_blocker_is_recorded_as_one(self):
-        why, first, owner = "Rejected: leak: the file is invented; reviewer marked it blocker", "abc1234 by astra, blockers rejected", "abc1234 by owner, accepted"
-        fixed, fix = "abc1234 by codex, blockers fixed", "def5678 by codex, fixes only, no blockers"
-        for lines, in_c, in_b in [
-            ((first,), False, False),
-            ((first, why), True, False),
-            ((first, why, owner), True, True),
-            ((first, owner), False, False),
-            ((fixed, first, why), False, False),
-            ((fixed, "def5678 by codex, fixes only, blockers rejected", why), True, False),
-            ((fixed, "def5678 by codex, fixes only, blockers rejected", why, owner), True, True),
-            ((first, fixed, fix, why), True, False),
-            (("abc1234 by astra, blockers open",), False, False),
-            (("abc1234 by astra, blockers open", owner), True, True),
-            ((fixed, "def5678 by codex, fixes only, blockers open"), False, False),
-            ((fixed, "def5678 by codex, fixes only, blockers open", owner), True, True),
-        ]:
-            with self.subTest(lines=lines):
-                self.assertEqual(self.reviews(*lines) == [], in_c)
-                self.assertEqual(self.reviews(*lines, tier="B") == [], in_b)
-
-    def test_a_fixed_blocker_needs_a_review_of_the_fix(self):
-        first, fix = "abc1234 by astra, blockers fixed", "def5678 by codex, fixes only, no blockers"
-        for lines, good in [
-            ((first,), False),
-            ((first, "abc1234 by codex, no blockers"), False),
-            ((first, "def5678 by codex, fixes only, blockers fixed"), False),
-            ((first, fix), True),
-            ((first, "def5678 by codex, fixes only, blockers fixed", "0123456 by owner, accepted"), True),
-            ((fix,), False),
-            (("0123456 by owner, accepted",), False),
-        ]:
-            with self.subTest(lines=lines):
-                self.assertEqual(self.reviews(*lines) == [], good)
+                self.assertEqual(self.reviews(*lines), [])
+                self.assertEqual(len(self.reviews(*lines, rules=ships)), 1)
+                self.assertEqual(len(self.reviews(*lines, tier="B")), 1)
 
     def test_release_is_only_for_version_lines(self):
         for body in ("Tier: Release; triggers: none", "Tier: Release; triggers: none\n" + FULL):
@@ -246,7 +195,6 @@ class RecordTests(unittest.TestCase):
         for more, good in [
             ((), False),
             (("def5678 by astra, no blockers",), False),
-            (("def5678 by codex, fixes only, no blockers",), False),
             (("abc1234 by codex, no blockers",), True),
             (("codex out of quota",), True),
             (("somebody out of quota",), False),

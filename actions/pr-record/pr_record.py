@@ -23,13 +23,10 @@ ESCAPE = (
     "write `not a fix`, or `found by review` or `found by tests`, or, for a defect found by using the product, "
     "the change that introduced it (`#123`, a commit, or `unknown`) and its tier"
 )
-# Fixed forms, so that nothing here has to guess what a sentence means. Notes go on lines of their own.
+# A review names a commit and a declared reviewer. What it found is for people to read: the check does not judge it.
 # Eight digits that start with 20 are a date, not a commit.
-REVIEW = re.compile(
-    r"(?!20\d{6} )(?P<commit>[0-9a-f]{7,40}) by (?P<who>[a-z][a-z0-9-]*), "
-    r"(?:(?P<fixes>fixes only, )?(?P<result>no blockers|blockers fixed|blockers rejected|blockers open)|(?P<accepted>accepted))", re.I,
-)
-QUOTA = re.compile(r"(?P<who>[a-z][a-z0-9-]*) out of quota", re.I)
+REVIEW = re.compile(r"(?!20\d{6} )[0-9a-f]{7,40} by (?P<who>[a-z][a-z0-9-]*)(?=$|[,;.( ]).*", re.I)
+QUOTA = re.compile(r"(?P<who>[a-z][a-z0-9-]*) out of quota\b.*", re.I)
 PENDING = re.compile(r"pending, due (?!<).*\d.*", re.I)  # a time or a date, not the unfilled form
 SWITCHES = ("ships-on-merge", "two-reviewers-for-B")
 # These instruct agents, gate merges or ship inside a product, so they are never only documentation.
@@ -42,7 +39,7 @@ NEVER_DOCS = re.compile(
 PLACEHOLDER = re.compile(r"(tbd|todo|pending|later|to follow|in progress)\b|\W*$", re.I)
 NOT_AN_ESCAPE = re.compile(r"(not a fix|found by reviews?|found by tests?)\b", re.I)
 CAUSE = re.compile(r"#\d+|\b[0-9a-f]{7,40}\b|\bunknown\b", re.I)
-FIELD = re.compile(r"^[\s>*_`-]*(tier|reviewed|rejected|smoke|escape)\b[*_`]*\s*:[*_`]*\s*(.*)$", re.I)
+FIELD = re.compile(r"^[\s>*_`-]*(tier|reviewed|smoke|escape)\b[*_`]*\s*:[*_`]*\s*(.*)$", re.I)
 
 
 class Problem(Exception):
@@ -79,8 +76,8 @@ class Rules:
 
     `skip` files never raise a change to B. A `release` file is version-only when
     every changed line matches the regex. `ships-on-merge`: a review may not be
-    pending at merge. `two-reviewers-for-B`: tier B takes a whole review from
-    two of the named reviewers.
+    pending at merge. `two-reviewers-for-B`: tier B takes reviews by two of the
+    named reviewers.
     """
 
     def __init__(self, text: str, proposed: str = ""):
@@ -171,63 +168,31 @@ def record(body: str) -> dict[str, list[str]]:
 
 
 def review_form(rules: Rules) -> str:
-    names = " | ".join(sorted(rules.reviewers))
-    return f"`Reviewed: <commit> by <{names}>, <no blockers | blockers fixed | blockers rejected | blockers open>`"
+    return f"`Reviewed: <commit> by <{' | '.join(sorted(rules.reviewers))}>, <result>`"
 
 
-def reviewed(rules: Rules, tier: str, lines: list[str], rejected: bool = False) -> str | None:
-    """What is wrong with the `Reviewed:` lines, if anything. `rejected`: the record has a `Rejected:` line."""
-    form = review_form(rules)
-    done, away, waits_from = [], set(), None
-    for line in (re.sub(r"[`*]", "", line).strip().rstrip(".") for line in lines):
+def reviewed(rules: Rules, tier: str, lines: list[str]) -> str | None:
+    """What is missing from the `Reviewed:` lines, if anything. Lines in no known form count for nothing."""
+    done, away, waits = set(), set(), False
+    for line in (re.sub(r"[`*]", "", line).strip() for line in lines):
         if PENDING.fullmatch(line):
-            waits_from = len(done)
-            continue
-        found, quota = REVIEW.fullmatch(line), QUOTA.fullmatch(line)
-        who = (found or quota).group("who").lower() if found or quota else ""
-        if quota and who in rules.reviewers:
-            away.add(who)
-        elif found and (who == "owner" if found["accepted"] else who in rules.reviewers):
-            done.append(found)
-        else:
-            return f"this `Reviewed:` line is not in the form {form} (notes go on their own lines): {line[:100]!r}"
-
-    def whole(reviews: list) -> set[str]:
-        return {found["who"].lower() for found in reviews if found["result"] and not found["fixes"]}
-
-    if waits_from is not None and not whole(done[waits_from:]):
-        # Stop rule 11: only tier C, only where a merge does not ship, and only when nobody could review.
-        if tier == "C" and "ships-on-merge" not in rules.switches and not done:
-            return None
-        return f"a review is still pending, and this change waits for it. When it is done, add its line below: {form}"
+            waits = True
+        elif found := REVIEW.fullmatch(line):
+            done.add(found["who"].lower())
+        elif found := QUOTA.fullmatch(line):
+            away.add(found["who"].lower())
+    done &= rules.reviewers
+    form = review_form(rules)
     if not done:
-        return f"no finished review: {form}"
-    results, last = {(found["result"] or "").lower() for found in done}, done[-1]
-    if "blockers rejected" in results:
-        if not rejected:
-            return "a rejected blocker needs its reason: `Rejected: <finding>: <one-line reason>; reviewer marked it blocker`"
-        if tier != "C" and not last["accepted"]:
-            return "in this tier only the owner may reject a blocker, on the last line: `Reviewed: <commit> by owner, accepted`"
-    if "blockers open" in results and not last["accepted"]:
+        # Stop rule 11: only tier C, and only where a merge does not ship.
+        if waits and tier == "C" and "ships-on-merge" not in rules.switches:
+            return None
+        return f"no finished review by a named reviewer: {form}"
+    if tier == "B" and "two-reviewers-for-B" in rules.switches and len(done) < min(2, len(rules.reviewers - (away - done))):
         return (
-            "an open blocker blocks the merge: fix it, or record that the owner accepted it, on the last line: "
-            "`Reviewed: <commit> by owner, accepted`"
+            f"tier B takes two reviewers here, one line each: {form}. "
+            "One is enough only when every other reviewer has a line `Reviewed: <reviewer> out of quota`"
         )
-    if "blockers fixed" in results and not last["accepted"]:
-        if not last["fixes"] or last["result"].lower() == "blockers fixed":
-            return (
-                "a fix to a blocker needs a review of the fix, on the last line: "
-                "`Reviewed: <commit> by <reviewer>, fixes only, no blockers`"
-            )
-    if not whole(done):
-        return f"no review of the whole change: {form}"
-    if tier == "B" and "two-reviewers-for-B" in rules.switches:
-        available = rules.reviewers - (away - whole(done))
-        if len(whole(done)) < min(2, len(available)):
-            return (
-                f"tier B takes two reviewers here, one line each: {form}. "
-                "One is enough only when every other reviewer has a line `Reviewed: <reviewer> out of quota`"
-            )
     return None
 
 
@@ -261,7 +226,7 @@ def check(rules: Rules, files: list[dict], body: str) -> tuple[str, list[str]]:
             how = {"Reviewed": review_form(rules), "Smoke": "the items run and their result, or why none", "Escape": ESCAPE}
             problems.append(f"tier {tier} needs a `{name}:` line: {how[name]}")
     if tier in REQUIRED and "Reviewed" in fields:
-        problems += filter(None, [reviewed(rules, tier, fields["Reviewed"], "Rejected" in fields)])
+        problems += filter(None, [reviewed(rules, tier, fields["Reviewed"])])
     for name in set(REQUIRED.get(tier, ())) & {"Smoke", "Escape"} & set(fields):
         if PLACEHOLDER.match(fields[name][-1]):
             problems.append(f"`{name}:` is not filled in: {fields[name][-1][:80]!r}")
