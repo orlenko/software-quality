@@ -497,7 +497,7 @@ class ExternalTests(ExternalCase):
             load(self.fx.state, state["plan_id"])
 
     def test_within_tolerance_wall_rollback_cannot_extend_window(self) -> None:
-        self.fx.config["gate"]["import_window_seconds"] = 1
+        self.fx.config["gate"]["import_window_seconds"] = 30  # the first import runs in real time, on slow machines too
         self.fx.write(".quality/config.json", canonical(self.fx.config))
         self.fx.head = self.fx.base = self.fx.commit()
         plan = self.fx.plan()
@@ -505,7 +505,7 @@ class ExternalTests(ExternalCase):
         result, output = self.fx.receive(plan, envelope, observer)
         self.assert_result(result, output, "pass")
         args = self.fx.inputs(envelope, observer)
-        clock = Reading(plan["issued_wall_ms"] + 510, plan["issued_mono_ms"] + 1510, plan["context"]["clock"]["boot_sha256"])
+        clock = Reading(plan["issued_wall_ms"] + 29510, plan["issued_mono_ms"] + 30510, plan["context"]["clock"]["boot_sha256"])
         self.assertTrue(continuity(plan, clock))
         state = receive(self.fx.state, plan["plan_id"], Git(self.fx.repo), plan["context"], plan["registry"], clock,
             [self.fx.repo, self.fx.cache, self.fx.state], evidence=Path(args[1]), evidence_sha256=args[3], producer=args[5], final_clock=lambda: clock)
