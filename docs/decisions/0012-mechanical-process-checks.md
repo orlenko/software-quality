@@ -51,7 +51,7 @@ One independent critique was made before the code was finished, against the cons
 - Release needs only its tier line before merge, because the artifact does not exist yet. The website repository is left out: its publisher opens and merges its own pull request within seconds, and a check would stop a release half way.
 - Version-only changes are decided before the path list, or every sprava version bump would be B.
 - The `Full suite:` line is not checked. Where CI runs the suite, the suite itself is required.
-- `Reviewed:` needs a commit, a reviewer and a result. Repositories that name two reviewers for B need two.
+- `Reviewed:` needs a commit and a named reviewer. Repositories that name two reviewers for B need two.
 - Additions to the list in the change under review count. Entries that match nothing fail.
 - No rule for flags. The one group of paths that uses it stays a reviewer's question.
 - No trial period in which the check reports and blocks nothing: a check nobody has to pass is the problem being fixed.
@@ -60,7 +60,9 @@ Not taken: asking for `Escape:` only when the title says "fix". Titles of fixes 
 
 ## Review
 
-Round 1 found six blockers, among them that stating Release skipped the review. The review of the fixes found two more, both in code that tried to understand free text on `Reviewed:` lines ("no blockers but the hosted review is still running"). The design changed instead of gaining another case: the line has a fixed form and the names of reviewers are declared, so there is no sentence to interpret.
+Round 1 found six blockers, among them that stating Release skipped the review. The review of the fixes found two more, both in code that tried to understand free text on `Reviewed:` lines ("no blockers but the hosted review is still running"). The design changed instead of gaining another case: the line has a fixed form and the names of reviewers are declared, so there was no sentence to interpret.
+
+Two more rounds then found blockers in the rules for that form: which result may follow which, in what order, and when the owner's line settles one. On 2026-12-23 the owner chose to stop there. The check now asks only that a line names a commit and a declared reviewer, and leaves the result to people. The cost is that it no longer notices an open blocker or a fix that nobody reviewed.
 
 ## Rollout
 

@@ -94,13 +94,12 @@ Smoke: <items run and result, or why none>
 Escape: <not a fix | found by review | found by tests | the change that introduced the defect, its tier>
 ```
 
-The `Reviewed:` lines take these forms and nothing else; notes go on other lines. There is one line per review, in order, and the reviewer is a name from the repository's `.github/tiers.txt`.
+There is one `Reviewed:` line per review, in order, and the reviewer is a name from the repository's `.github/tiers.txt`. These lines are for people, and the check reads only the commit and the reviewer. The rules above still decide whether the change may merge:
 
-- "Blockers fixed" also covers a behavior that was removed or turned off. The last line is then a review of that change with no blockers.
-- "Blockers rejected" is for a review whose blockers were all rejected; each has its `Rejected:` line. In B and A the owner confirms it with `Reviewed: <commit> by owner, accepted`.
-- "Blockers open" is for a review whose blocker is still there. It blocks the merge until it is fixed, and the line then says so, or until the owner accepts it with `Reviewed: <commit> by owner, accepted` as the last line.
+- "Blockers fixed" also covers a behavior that was removed or turned off. A line for the review of the fix follows it.
+- "Blockers rejected" goes with a `Rejected:` line for each. "Blockers open" blocks the merge. Where the owner confirms a rejection or accepts an open blocker, add `Reviewed: <commit> by owner, accepted`.
 - `Reviewed: <reviewer> out of quota`. Where B takes two reviewers, one is enough only when every other named reviewer has this line.
-- `Reviewed: pending, due <time>` is for C only (stop rule 11). Anywhere else, and once a review has started, it blocks until a review of the whole change is on a line below it.
+- `Reviewed: pending, due <time>` is for C only (stop rule 11). Add the review below it when it is done.
 
 `Escape:` has no default answer. A fix for a defect that someone met while using the product names the change that introduced it (`#123`, a commit, or `unknown`). It is the input for widening a path or trigger list and for checking whether this process lets more defects through. Where no CI runs the full suite, add `Full suite: <command>, <result>, on <final commit>`.
 
@@ -108,7 +107,7 @@ The `Reviewed:` lines take these forms and nothing else; notes go on other lines
 
 A rule here counts on nobody remembering it. Each repository has:
 
-- **The review-record check, required.** It fails when the tier is missing or lower than the changed files allow, when a `Reviewed:` line is missing or not in its form, when a fixed blocker has no review of the fix, when a review is still pending where it may not be, when `Smoke:` or `Escape:` is missing, and when the path list names a file that no longer exists. It cannot tell a true claim from a false one, notice a trigger the author did not state, or notice that a commit after the review needed one.
+- **The review-record check, required.** It fails when the tier is missing or lower than the changed files allow, when no `Reviewed:` line names a commit and a named reviewer (two of them where B takes two), when `Smoke:` or `Escape:` is missing, and when the path list names a file that no longer exists. It does not read what a review found: an open blocker, or a fix that nobody reviewed, is for the author and the owner to notice. Nor can it tell a true claim from a false one, notice a trigger the author did not state, or notice that a commit after the review needed one.
 - **Its tests, required,** wherever a hosted machine can run them. A local gate stays in place where it already exists.
 - **A release script that refuses** to publish a commit whose required checks have not passed.
 
